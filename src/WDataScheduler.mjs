@@ -13,10 +13,14 @@ import str2b64 from 'wsemi/src/str2b64.mjs'
 import ltdtDiffByKey from 'wsemi/src/ltdtDiffByKey.mjs'
 import now2str from 'wsemi/src/now2str.mjs'
 import evem from 'wsemi/src/evem.mjs'
+import evEmit from 'wsemi/src/evEmit.mjs'
+import istimeTZ from 'wsemi/src/istimeTZ.mjs'
 import pmSeries from 'wsemi/src/pmSeries.mjs'
 import delay from 'wsemi/src/delay.mjs'
 import waitFun from 'wsemi/src/waitFun.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
+import maskDiagText from 'wsemi/src/maskDiagText.mjs'
+import maskDiagErr from 'wsemi/src/maskDiagErr.mjs'
 import fsIsFile from 'wsemi/src/fsIsFile.mjs'
 import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
 import fsDeleteFile from 'wsemi/src/fsDeleteFile.mjs'
@@ -33,12 +37,16 @@ import ot from 'dayjs'
  *
  * 本輪結果物件之格式為{ success: { add, modify, remove }, failed, msgCancel }：success之各陣列為處理成功之主鍵值；failed為失敗項陣列，各項為{ id, mode, event, msg }，id為主鍵值，mode為'add'、'modify'或'remove'，event為該階段之事件名，msg為固定詞彙（'funAdd failed'、'funModify failed'、'funRemove failed'或'failed to update task state'），原錯誤訊息只記於該項之error事件；msgCancel為本輪未進入逐項處理時之取消訊息（階段層級錯誤、'no data'、'no difference'等），否則為空字串。判定某項是否完成應以success為準，未列於success者一律視為未完成。funBeforeEnd與end事件之監聽函數各收到一份獨立之結果物件
  *
+ * error事件(change事件與srLog.error)之msg為原錯誤訊息，其中之憑證（網址之帳密、password與token等鍵值對、Bearer）以wsemi之maskDiagText遮為***（超過20000字元者截斷）；useShowLog輸出至console之錯誤值以maskDiagErr遮罩，不含憑證且內容可檢查者原物件輸出，否則輸出同類別之遮罩副本
+ *
+ * change與end事件以wsemi之evEmit派發：監聽函數同步拋錯不中止偵測流程亦不使行程結束；同一次派發中排於拋錯者之後之監聽函數不再被呼叫(EventEmitter語意)。有監聽回傳物件之error事件者，由其收到{ fun: 'listener', name, msg, args }(msg為拋出之原值，args為該次派發之參數)；否則於srLog.error紀錄{ event: 'listener-error', name, msg }(msg遮憑證)，useShowLog時console輸出'change listener failed'或'end listener failed'與遮罩後之錯誤；error監聽函數本身亦拋錯時兩個錯誤各紀錄1筆(後者name為'error')。async監聽函數之reject不攔截，須由監聽函數自行處理(未處理者Node預設結束行程)
+ *
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {String} [opt.keyId='keyId'] 輸入各筆數據之主鍵字串，預設'keyId'
  * @param {String} [opt.fdTagRemove='./_tagRemove'] 輸入暫存標記為刪除數據資料夾字串，預設'./_tagRemove'
  * @param {String} [opt.fdTaskCpActualSrc='./_taskCpActualSrc'] 輸入儲存來源端之完整任務狀態資料夾字串，預設'./_taskCpActualSrc'
  * @param {String} [opt.fdTaskCpSrc='./_taskCpSrc'] 輸入儲存來源端之觸發任務狀態資料夾字串，預設'./_taskCpSrc'
- * @param {Object} [opt.srLog=null] 輸入事件紀錄物件，需提供函數info、warn與error，各接收一紀錄物件，供偵測數據變更時紀錄各階段事件，未提供時不進行紀錄，其中warn用於本輪有逐項處理失敗項時之彙總紀錄（事件fail-items-stage-main，欄位numFail、items與msg），預設null
+ * @param {Object} [opt.srLog=null] 輸入事件紀錄物件，需提供函數info、warn與error，各接收一紀錄物件，供偵測數據變更時紀錄各階段事件，未提供時不進行紀錄，其中warn用於本輪有逐項處理失敗項時之彙總紀錄（事件fail-items-stage-main，欄位numFail、items與msg）；各函數可為async函數，不等待其完成，同步拋錯或回傳之Promise(含thenable)被reject皆接住而不影響偵測流程，useShowLog為true時於console輸出固定訊息'srLog.info failed'、'srLog.warn failed'或'srLog.error failed'(不回顯原錯誤)，預設null
  * @param {Boolean} [opt.useShowLog=true] 輸入是否於偵測過程將錯誤與取消訊息輸出至console布林值，預設true
  * @param {Function} [opt.funGetNew=null] 輸入取得最新數據之hash數據處理函數，須回傳資料陣列(可為async函數，await後須為陣列)，回傳非陣列(含undefined與null)視為錯誤，記錄錯誤事件(訊息不帶回傳值)並取消本輪，不進行比對與後續連動處理，為必須，預設null
  * @param {Function} [opt.funGetCurrent=null] 輸入取得既有數據之hash數據處理函數，須回傳資料陣列(可為async函數，await後須為陣列)，首次執行尚無既有數據時須回傳空陣列[]，回傳非陣列(含undefined與null)視為錯誤，記錄錯誤事件(訊息不帶回傳值)並取消本輪，不進行比對與後續連動處理，不會視同空陣列，為必須，預設null
@@ -47,7 +55,7 @@ import ot from 'dayjs'
  * @param {Function} [opt.funRemove=null] 輸入當有資料需刪除時，需要連動處理之函數，接收該筆既有資料，可為async函數，須可重複執行；拋錯或reject時僅該筆失敗，其餘照常處理；未給予時各筆視為成功，預設null
  * @param {Function} [opt.funAfterStart=null] 輸入偵測程序剛開始啟動時，需要處理之函數，預設null
  * @param {Function} [opt.funBeforeEnd=null] 輸入偵測程序要結束前，需要處理之函數，不論前面各階段有無錯誤皆會呼叫，接收本輪結果物件{ success, failed, msgCancel }（格式見上方說明），可為async函數，預設null
- * @param {Number} [opt.timeToleranceRemove=0] 輸入刪除任務之防抖時長，單位ms，預設0，代表不使用
+ * @param {Number} [opt.timeToleranceRemove=0] 輸入刪除任務之防抖時長，單位ms，預設0，代表不使用；使用時各刪除tag檔(位於fdTagRemove第1層，檔名為主鍵值)逐一檢查，單一tag失敗(內容不可解析、時間缺漏或無效、讀取或刪除失敗)記錄error事件(eventNameProcCoreRetake，欄位含主鍵、from: 'debounce'與msg，時間缺漏或無效之msg為固定詞彙'invalid time in tag file')後續處理其他tag，失敗之tag檔保留原狀(不刪除、不改寫)，每輪重新回報，須由使用者修正或移除該檔；tag檔內容為{ time, hash }，time須為YYYY-MM-DDTHH:mm:ss加Z或±HH:mm之字串。待刪之項目再次出現而funAdd成功時，直接刪除其tag檔(不讀取內容)而取消待刪
  * @param {String} [opt.eventNameProcCallfunGetNew='proc-callfun-getNew'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-callfun-getNew'
  * @param {String} [opt.eventNameProcCallfunGetCurrent='proc-callfun-getCurrent'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-callfun-getCurrent'
  * @param {String} [opt.eventNameProcCompare='proc-compare'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-compare'
@@ -59,7 +67,7 @@ import ot from 'dayjs'
  * @param {String} [opt.eventNameProcCoreDetect='proc-coreDetect'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-coreDetect'
  * @param {String} [opt.eventNameProcRetakeRemove='proc-retake-remove'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-retake-remove'
  * @param {String} [opt.eventNameProcCoreRetake='proc-coreRetake'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-coreRetake'
- * @returns {Object} 回傳事件物件，可呼叫函數on監聽change與end事件，end事件之監聽函數接收本輪結果物件（同funBeforeEnd所接收者之內容）
+ * @returns {Object} 回傳事件物件，可呼叫函數on監聽change與end事件，end事件之監聽函數接收本輪結果物件（同funBeforeEnd所接收者之內容）；另可監聽error事件接收change與end監聽函數同步拋出之錯誤(見上方說明)
  * @example
  *
  * import w from 'wsemi'
@@ -324,17 +332,69 @@ let WDataScheduler = async(opt = {}) => {
     //srLog
     let srLog = get(opt, 'srLog', null)
 
+    //warnSrLogFail, 使用端紀錄函數失效時之提示, 固定訊息不回顯原錯誤; console本身拋錯亦不得外拋(本函數亦於Promise之拒絕處理內呼叫)
+    let warnSrLogFail = (level) => {
+        if (useShowLog) {
+            try {
+                console.log(`srLog.${level} failed`)
+            }
+            catch (err) {}
+        }
+    }
+
+    //callSrLog, 呼叫使用端紀錄函數srLog[level], 同步拋錯與回傳之Promise(含thenable)被reject皆接住, 不影響偵測流程亦不成為未處理之rejection; 不等待其完成
+    let callSrLog = (level, args) => {
+        try {
+            let r = srLog[level](...args)
+            if (r !== null && (typeof r === 'object' || typeof r === 'function')) {
+                Promise.resolve(r).then(undefined, () => {
+                    warnSrLogFail(level)
+                })
+            }
+        }
+        catch (err) {
+            warnSrLogFail(level)
+        }
+    }
+
+    //logListenerError, 紀錄事件監聽函數拋出之錯誤(err取自evEmit交給funLog之細節, 已由wsemi遮憑證): console(useShowLog)與srLog.error; 不派發change事件, 免拋錯之監聽函數遞迴
+    let logListenerError = (name, err) => {
+        if (useShowLog) {
+            try {
+                console.log(`${name} listener failed`, err)
+            }
+            catch (errConsole) {}
+        }
+        if (isfun(get(srLog, 'error'))) {
+            callSrLog('error', [{ event: 'listener-error', name, msg: getErrorMessage(err) }])
+        }
+    }
+
+    //reportListenerError, evEmit之funLog: 監聽函數同步拋錯而未監聽error事件(detail.err), 或error監聽函數本身亦拋錯(另有detail.err2)
+    let reportListenerError = (label, safe, detail) => {
+        logListenerError(get(detail, 'event'), get(detail, 'err'))
+        let errOfError = get(detail, 'err2')
+        if (errOfError !== undefined) {
+            logListenerError('error', errOfError)
+        }
+    }
+
+    //emitEv, 派發事件予使用端監聽函數, 以evEmit隔離監聽函數之同步拋錯(不中止偵測流程亦不使行程結束): 有監聽error事件者由evEmit交其處理, 否則經reportListenerError紀錄; async監聽函數之reject不攔截
+    let emitEv = (name, msg) => {
+        evEmit(ev, name, [msg], { tag: 'w-data-scheduler', funLog: reportListenerError })
+    }
+
     //srLogInfo
     let srLogInfo = get(srLog, 'info', null)
     if (isfun(srLogInfo)) {
         srLogInfo = (...args) => {
-            ev.emit('change', { type: 'info', ...args[0] })
-            return srLog.info(...args)
+            emitEv('change', { type: 'info', ...args[0] })
+            callSrLog('info', args)
         }
     }
     else {
         srLogInfo = (...args) => {
-            ev.emit('change', { type: 'info', ...args[0] })
+            emitEv('change', { type: 'info', ...args[0] })
         }
     }
 
@@ -342,13 +402,13 @@ let WDataScheduler = async(opt = {}) => {
     let srLogWarn = get(srLog, 'warn', null)
     if (isfun(srLogWarn)) {
         srLogWarn = (...args) => {
-            ev.emit('change', { type: 'warn', ...args[0] })
-            return srLog.warn(...args)
+            emitEv('change', { type: 'warn', ...args[0] })
+            callSrLog('warn', args)
         }
     }
     else {
         srLogWarn = (...args) => {
-            ev.emit('change', { type: 'warn', ...args[0] })
+            emitEv('change', { type: 'warn', ...args[0] })
         }
     }
 
@@ -356,13 +416,13 @@ let WDataScheduler = async(opt = {}) => {
     let srLogError = get(srLog, 'error', null)
     if (isfun(srLogError)) {
         srLogError = (...args) => {
-            ev.emit('change', { type: 'error', ...args[0] })
-            return srLog.error(...args)
+            emitEv('change', { type: 'error', ...args[0] })
+            callSrLog('error', args)
         }
     }
     else {
         srLogError = (...args) => {
-            ev.emit('change', { type: 'error', ...args[0] })
+            emitEv('change', { type: 'error', ...args[0] })
         }
     }
 
@@ -489,6 +549,11 @@ let WDataScheduler = async(opt = {}) => {
         //time
         let time = get(o, 'time')
 
+        //check, 時間缺漏或無效(非addTagCore以now2str所寫之格式YYYY-MM-DDTHH:mm:ss加Z或±HH:mm)視為無法判讀而拋錯, 不得比較成永不超時而靜默保留
+        if (!istimeTZ(time)) {
+            throw new Error(`invalid time in tag file`)
+        }
+
         //ts
         let ts = ot(time)
 
@@ -561,13 +626,7 @@ let WDataScheduler = async(opt = {}) => {
             return
         }
 
-        //j
-        let j = fs.readFileSync(fp, 'utf8')
-
-        //o
-        let o = JSON.parse(j)
-
-        //fsDeleteFile
+        //fsDeleteFile, 釋放即取消待刪, 不讀取tag內容(內容無法判讀之tag亦直接刪除)
         let r = fsDeleteFile(fp)
 
         //check
@@ -575,7 +634,6 @@ let WDataScheduler = async(opt = {}) => {
             throw new Error(r.error)
         }
 
-        return o
     }
 
     // //releaseTagAdd
@@ -596,19 +654,12 @@ let WDataScheduler = async(opt = {}) => {
         return r
     }
 
-    //safeCall, 逐項處理階段之紀錄與輸出各自隔離, 通道失效(同步拋錯)不得影響該項之結果與其餘項之處理
+    //safeCall, 逐項處理階段之console輸出隔離, console拋錯不得影響該項之結果與其餘項之處理(srLog與事件派發已於callSrLog與emitEv隔離, 不拋錯)
     let safeCall = (fn) => {
         try {
             fn()
         }
         catch (err) {}
-    }
-
-    //srLogInfoItem
-    let srLogInfoItem = (o) => {
-        safeCall(() => {
-            srLogInfo(o)
-        })
     }
 
     //resRound, 本輪結果: success為逐項處理成功之主鍵值, failed為逐項處理失敗之項, msgCancel為本輪未進入逐項處理之取消訊息
@@ -637,17 +688,15 @@ let WDataScheduler = async(opt = {}) => {
         }
     }
 
-    //failItem, 記錄逐項處理失敗之項, 不中止本輪(其餘項照常處理); msg為固定詞彙, 原錯誤訊息僅記於error事件
+    //failItem, 記錄逐項處理失敗之項, 不中止本輪(其餘項照常處理); msg為固定詞彙, 原錯誤訊息(遮憑證)僅記於error事件
     let failItem = (mode, event, id, msg, err) => {
         resRound.failed.push({ id, mode, event, msg })
         if (useShowLog) {
             safeCall(() => {
-                console.log(err)
+                console.log(maskDiagErr(err))
             })
         }
-        safeCall(() => {
-            srLogError({ event, [keyId]: id, msg: getErrorMessage(err) })
-        })
+        srLogError({ event, [keyId]: id, msg: maskDiagText(getErrorMessage(err)) })
     }
 
     //cancelStageMain, 主階段取消(不進入逐項處理或無可處理者)
@@ -736,9 +785,9 @@ let WDataScheduler = async(opt = {}) => {
                 }
                 catch (err) {
                     if (useShowLog) {
-                        console.log(err)
+                        console.log(maskDiagErr(err))
                     }
-                    srLogError({ event: eventNameProcCallfunAfterStart, msg: getErrorMessage(err) })
+                    srLogError({ event: eventNameProcCallfunAfterStart, msg: maskDiagText(getErrorMessage(err)) })
                     msgExit = `error at ${eventNameProcCallfunAfterStart}`
                 }
             }
@@ -787,9 +836,9 @@ let WDataScheduler = async(opt = {}) => {
                 }
                 catch (err) {
                     if (useShowLog) {
-                        console.log(err)
+                        console.log(maskDiagErr(err))
                     }
-                    srLogError({ event: eventNameProcCallfunGetNew, msg: getErrorMessage(err) })
+                    srLogError({ event: eventNameProcCallfunGetNew, msg: maskDiagText(getErrorMessage(err)) })
                     msgExit = `error at ${eventNameProcCallfunGetNew}`
                 }
             }
@@ -827,9 +876,9 @@ let WDataScheduler = async(opt = {}) => {
                 }
                 catch (err) {
                     if (useShowLog) {
-                        console.log(err)
+                        console.log(maskDiagErr(err))
                     }
-                    srLogError({ event: eventNameProcCallfunGetCurrent, msg: getErrorMessage(err) })
+                    srLogError({ event: eventNameProcCallfunGetCurrent, msg: maskDiagText(getErrorMessage(err)) })
                     msgExit = `error at ${eventNameProcCallfunGetCurrent}`
                 }
             }
@@ -894,9 +943,9 @@ let WDataScheduler = async(opt = {}) => {
                 }
                 catch (err) {
                     if (useShowLog) {
-                        console.log(err)
+                        console.log(maskDiagErr(err))
                     }
-                    srLogError({ event: eventNameProcCompare, msg: getErrorMessage(err) })
+                    srLogError({ event: eventNameProcCompare, msg: maskDiagText(getErrorMessage(err)) })
                     msgExit = `error at ${eventNameProcCompare}`
                 }
             }
@@ -933,7 +982,7 @@ let WDataScheduler = async(opt = {}) => {
                 let id = v[keyId]
 
                 try {
-                    srLogInfoItem({ event: eventNameProcRemoveCallfunRemove, [keyId]: id, msg: 'start...' })
+                    srLogInfo({ event: eventNameProcRemoveCallfunRemove, [keyId]: id, msg: 'start...' })
 
                     //funRemove
                     if (isfun(funRemove)) {
@@ -962,7 +1011,7 @@ let WDataScheduler = async(opt = {}) => {
                         //otkSrc.remove
                         otkSrc.remove(v[keyId])
 
-                        srLogInfoItem({ event: eventNameProcRemoveCallfunRemove, [keyId]: id, msg: 'done' })
+                        srLogInfo({ event: eventNameProcRemoveCallfunRemove, [keyId]: id, msg: 'done' })
                     }
                     else {
                         //若有給予刪除誤差
@@ -980,7 +1029,7 @@ let WDataScheduler = async(opt = {}) => {
                             //addTagRemove
                             await addTagRemove(v[keyId])
 
-                            srLogInfoItem({ event: eventNameProcRemoveCallfunRemove, [keyId]: id, msg: 'add-tag' })
+                            srLogInfo({ event: eventNameProcRemoveCallfunRemove, [keyId]: id, msg: 'add-tag' })
                         }
 
                     }
@@ -1002,7 +1051,7 @@ let WDataScheduler = async(opt = {}) => {
                 let id = v[keyId]
 
                 try {
-                    srLogInfoItem({ event: eventNameProcAddCallfunAdd, [keyId]: id, msg: 'start...' })
+                    srLogInfo({ event: eventNameProcAddCallfunAdd, [keyId]: id, msg: 'start...' })
 
                     //funAdd
                     if (isfun(funAdd)) {
@@ -1044,7 +1093,7 @@ let WDataScheduler = async(opt = {}) => {
                             //releaseTagRemove
                             await releaseTagRemove(v[keyId])
 
-                            srLogInfoItem({ event: eventNameProcAddCallfunAdd, [keyId]: id, msg: 'release-tag' })
+                            srLogInfo({ event: eventNameProcAddCallfunAdd, [keyId]: id, msg: 'release-tag' })
                         }
                         else {
                             //若非位於刪除清單, 不處理
@@ -1052,7 +1101,7 @@ let WDataScheduler = async(opt = {}) => {
 
                     }
 
-                    srLogInfoItem({ event: eventNameProcAddCallfunAdd, [keyId]: id, msg: 'done' })
+                    srLogInfo({ event: eventNameProcAddCallfunAdd, [keyId]: id, msg: 'done' })
                 }
                 catch (err) {
                     failItem('add', eventNameProcAddCallfunAdd, id, msgFailTaskState, err)
@@ -1070,7 +1119,7 @@ let WDataScheduler = async(opt = {}) => {
                 let id = v[keyId]
 
                 try {
-                    srLogInfoItem({ event: eventNameProcDiffCallfunModify, [keyId]: id, msg: 'start...' })
+                    srLogInfo({ event: eventNameProcDiffCallfunModify, [keyId]: id, msg: 'start...' })
 
                     //funModify
                     if (isfun(funModify)) {
@@ -1098,7 +1147,7 @@ let WDataScheduler = async(opt = {}) => {
                     //otkSrc.set, 因可能有非預期中斷與重啟問題, 故一律呼叫otkSrc.set, 確保跟實際otkActualSrc.set能有一致任務清單
                     otkSrc.set(v[keyId], hash)
 
-                    srLogInfoItem({ event: eventNameProcDiffCallfunModify, [keyId]: id, msg: 'done' })
+                    srLogInfo({ event: eventNameProcDiffCallfunModify, [keyId]: id, msg: 'done' })
                 }
                 catch (err) {
                     failItem('modify', eventNameProcDiffCallfunModify, id, msgFailTaskState, err)
@@ -1139,9 +1188,9 @@ let WDataScheduler = async(opt = {}) => {
                 }
                 catch (err) {
                     if (useShowLog) {
-                        console.log(err)
+                        console.log(maskDiagErr(err))
                     }
-                    srLogError({ event: eventNameProcCallfunBeforeEnd, msg: getErrorMessage(err) })
+                    srLogError({ event: eventNameProcCallfunBeforeEnd, msg: maskDiagText(getErrorMessage(err)) })
                     msgExit = `error at ${eventNameProcCallfunBeforeEnd}`
                 }
             }
@@ -1168,9 +1217,9 @@ let WDataScheduler = async(opt = {}) => {
     let pmDetect = coreDetect()
         .catch((err) => {
             if (useShowLog) {
-                console.log(err)
+                console.log(maskDiagErr(err))
             }
-            srLogError({ event: eventNameProcCoreDetect, msg: getErrorMessage(err) })
+            srLogError({ event: eventNameProcCoreDetect, msg: maskDiagText(getErrorMessage(err)) })
         })
 
     let coreRetake = async() => {
@@ -1203,33 +1252,47 @@ let WDataScheduler = async(opt = {}) => {
             return
         }
 
+        //逐tag處理, 單一tag失敗(如tag檔內容不可解析)記錄error事件後續下一個, 回呼不得向pmSeries拋錯(pmSeries遇reject即停)
         await pmSeries(vfpsRemove, async(v) => {
 
-            //checkTagRemove
-            let r = await checkTagRemove(v.name, { timeNow, checkTime: true }) //v.name對應v[keyId]
+            try {
 
-            //b
-            let b1 = r.b //刪除任務之時間已超過容許值門檻
-            let b2 = !isestr(otkActualSrc.get(v.name)) //v.name對應v[keyId], 執行偵測完整任務內已不存在v[keyId]
-            let b3 = isestr(otkSrc.get(v.name)) //v.name對應v[keyId], 執行偵測觸發任務內仍存在v[keyId]
-            let b = b1 && b2 && b3 //因可能有非預期中斷與重啟問題, 故須同時檢測
-            // console.log('b1', b1, 'b2', b2, 'b3', b3, 'b', b)
+                //checkTagRemove
+                let r = await checkTagRemove(v.name, { timeNow, checkTime: true }) //v.name對應v[keyId]
 
-            //check
-            if (b) {
-                //已滿足刪除任務所有條件, 呼叫releaseTagRemove清除[刪除tag], 與呼叫otkSrc.remove
+                //b
+                let b1 = r.b //刪除任務之時間已超過容許值門檻
+                let b2 = !isestr(otkActualSrc.get(v.name)) //v.name對應v[keyId], 執行偵測完整任務內已不存在v[keyId]
+                let b3 = isestr(otkSrc.get(v.name)) //v.name對應v[keyId], 執行偵測觸發任務內仍存在v[keyId]
+                let b = b1 && b2 && b3 //因可能有非預期中斷與重啟問題, 故須同時檢測
+                // console.log('b1', b1, 'b2', b2, 'b3', b3, 'b', b)
 
-                await releaseTagRemove(v.name) //v.name對應v[keyId]
+                //check
+                if (b) {
+                    //已滿足刪除任務所有條件, 呼叫releaseTagRemove清除[刪除tag], 與呼叫otkSrc.remove
 
-                srLogInfo({ event: eventNameProcRetakeRemove, [keyId]: v.name, from: 'debounce', msg: 'release-tag' })
+                    await releaseTagRemove(v.name) //v.name對應v[keyId]
 
-                otkSrc.remove(v.name) //v.name對應v[keyId]
+                    srLogInfo({ event: eventNameProcRetakeRemove, [keyId]: v.name, from: 'debounce', msg: 'release-tag' })
 
-                srLogInfo({ event: eventNameProcRetakeRemove, [keyId]: v.name, from: 'debounce', msg: 'done' })
+                    otkSrc.remove(v.name) //v.name對應v[keyId]
+
+                    srLogInfo({ event: eventNameProcRetakeRemove, [keyId]: v.name, from: 'debounce', msg: 'done' })
+
+                }
+                else {
+                    //時間差未超過容許值門檻, 不處理
+                }
 
             }
-            else {
-                //時間差未超過容許值門檻, 不處理
+            catch (err) {
+                //失敗之tag檔保留原狀(不刪除、不改寫、不移除觸發任務): 無法判讀時不執行刪除, 每輪記錄error事件提示處理
+                if (useShowLog) {
+                    safeCall(() => {
+                        console.log(maskDiagErr(err))
+                    })
+                }
+                srLogError({ event: eventNameProcCoreRetake, [keyId]: v.name, from: 'debounce', msg: maskDiagText(getErrorMessage(err)) })
             }
 
         })
@@ -1260,15 +1323,15 @@ let WDataScheduler = async(opt = {}) => {
     let pmRetake = coreRetake()
         .catch((err) => {
             if (useShowLog) {
-                console.log(err)
+                console.log(maskDiagErr(err))
             }
-            srLogError({ event: eventNameProcCoreRetake, msg: getErrorMessage(err) })
+            srLogError({ event: eventNameProcCoreRetake, msg: maskDiagText(getErrorMessage(err)) })
         })
 
     //emit end
     Promise.all([pmDetect, pmRetake])
         .finally(() => {
-            ev.emit('end', getResRound())
+            emitEv('end', getResRound())
         })
 
     return ev

@@ -2,6 +2,25 @@
 
 > 執行時之累積經驗,留給後續嘗試、執行、判斷.最新在前.
 
+## 2026-11-29 監聽函數隔離、時間檢查、新增路徑釋放(R-04、R-07)
+
+- **`evEmit` 之 `funLog` 細節已遮憑證**(實讀與實測 wsemi 1.9.84):`detail` 為 `{ event, err }`(`error` 監聽函數亦拋錯時另有 `err2`),錯誤物件保型、字串亦遮;監聽 `error` 事件者收到的是**原值**.自己再遮一次為等價死碼.
+- **加通用隔離層使舊保護成死碼**:派發改 `evEmit` 後,逐項處理原有之 `srLogInfoItem`／`safeCall(srLogError)` 不再有可觀察差異(對應變異存活),刪除並把變異改指各派發站.
+- **隔離監聽函數後,以「監聽函數拋錯」造故障之手法失效**:`coreDetect` 整體 catch 改以暫換 dayjs 原型之 `format`(第 1 次呼叫拋錯)觸發;下游測試要「比對未完成」改用拋錯之 `id` getter.
+- **遞迴類變異要有界**:「在監聽錯誤紀錄內再派發 `change`」之無界版使子行程耗盡資源、mocha worker 以離開碼 134 中止;改為只多派發一次即可乾淨轉紅.
+- **`istimeTZ` 只收秒精度**:`toISOString()`(含毫秒)與只有日期皆為 false;`now2str` 之輸出為 true.
+
+## 2026-11-29 補掃逐 tag 隔離、憑證遮罩、紀錄函數失效隔離(R-04～R-06,排程第 709、710、724 項)
+
+- **`maskDiagText` 對非字串原樣回傳**:`console.log(err)` 若改成 `console.log(maskDiagText(err))` 等於沒遮;物件類錯誤須用 `maskDiagErr`(無應遮者回原物件,故一般錯誤之輸出不變).
+- **V8 之 JSON 解析錯誤訊息會帶入檔案內容片段**(過長者截為 `"…"...`),tag 檔若含憑證樣式亦會進訊息;測試要斷言完整遮罩結果時,夾具內容取十數字元以內.
+- **造出各錯誤出口之法**:`coreDetect` 之整體 catch——`change` 監聽函數只在 `start` 事件拋錯(全部事件都拋則錯誤處理內再拋而成未處理之 rejection);比對 catch——資料項之 `id` 以拋錯之 getter;補掃整體 catch——暫換 `fs.readdirSync`(僅對 `fdTagRemove`)拋錯;補掃逐 tag——暫換 `fs.readFileSync`(僅對該 tag 檔).
+- **共用語料接線**:`import corpus from 'wsemi/src/_diagCases.mjs'`,以 `c.make(ctx)` 之值由使用端函數拋出,console 引數交 `corpus.verify(c, out, ctx)`;本套件未登錄秘密,只有依憑證樣式與憑證鍵名之 wire 案(T07、K09、R01)適用.
+- **未處理之 rejection 以子行程觀察**(沿用 Node 預設,離開碼即判定),結果於 `beforeExit` 輸出:行程被未處理之 rejection 結束時沒有輸出;mocha 行程內觀察會與其自身之處理器交纏.
+- **紀錄函數之同步拋錯隔離改變了下游可用之「造故障」手法**:原以 `srLog.info` 拋錯使比對階段中止之下游測試,改版後須改用 `change` 監聽函數拋錯(階段層級仍會中止).
+- **補掃之 `waitFun` 以 1000ms 輪詢等 `otkSrc`**,故 `timeToleranceRemove > 0` 之每輪至少約 1 秒;補掃測試單案約 3 秒屬正常.
+- **變異驗證**(鏡像根 `tmp/<案名>/mirror/{src,test}`,腳本以完整字串錨點且核對出現次數;逐站拿掉遮罩以「第 n 次出現」指定):修前紅＋38 項變異一次全數轉紅.
+
 ## 2026-11-28 逐項處理單項失敗不中止本輪(R-03,Gitea #216 §2)
 
 - **逐項回呼不得向 `pmSeries` 拋錯**:`pmSeries` 遇 reject 即停,其後各項靜默略過(且被 `stageMain().catch(() => {})` 吞掉).紀錄通道(srLog、change 監聽函數、console)同步拋錯亦同,逐項階段之紀錄須隔離.

@@ -119,6 +119,35 @@ ev.on('change', (msg) => {
 
 ## Breaking changes
 
+### Credentials are masked in error messages and console output
+Applies to the release after 1.0.78.
+
+- **Before**: the `msg` of every `error` event (`change` listeners and `srLog.error`) and the `console.log` output (with `useShowLog`) carried the original error message and error object, including credentials such as a database URL with a password.
+- **Now**: credentials are replaced by `***` with `maskDiagText` / `maskDiagErr` of `wsemi`: the user and password part of URLs (`scheme://***@host`), the values of keys such as `password`, `pwd`, `secret`, `token`, `authorization` and `api_key` (key names are matched as substrings, e.g. `mytoken=`), and `Bearer` credentials. Event names and fields are unchanged. In the console output, an error without such content is printed as the same object, and one with such content (or with parts that cannot be inspected) is printed as a masked copy of the same class. An event `msg` longer than 20000 characters is truncated.
+- **Migration**: do not rely on credentials appearing in the logs. If the raw error is needed, record it inside your own functions.
+
+### Errors of the `srLog` functions no longer affect the round
+Applies to the release after 1.0.78.
+
+- **Before**: when a function of `srLog` (`info`, `warn` or `error`) returned a rejected promise (for example an `async` logger that failed), the rejection was unhandled, which ends a Node.js process by default. When it threw synchronously, the stage in progress could be treated as failed (for example the round was canceled with `error at proc-callfun-getNew`), or the error could surface as an unhandled rejection.
+- **Now**: both are caught. The round continues as if the log call had succeeded, and with `useShowLog` a fixed message (`srLog.info failed`, `srLog.warn failed` or `srLog.error failed`, without the original error) is printed. The returned promise is not awaited; a returned thenable has its `then` called so that its rejection can be caught.
+- **Migration**: do not use a throwing logger to stop a round; throw from `funAfterStart`, `funGetNew` or `funGetCurrent` instead.
+
+### Errors thrown by event listeners no longer affect the round
+Applies to the release after 1.0.78.
+
+- **Before**: a listener of the returned object that threw synchronously could cancel the stage in progress (a `change` listener), or surface as an unhandled rejection that ends a Node.js process by default (for example an `end` listener).
+- **Now**: `change` and `end` are dispatched with `evEmit` of `wsemi`. The error is caught and the round continues. If you listen to the `error` event of the returned object, it receives `{ fun: 'listener', name, msg, args }` (`msg` is the thrown value as it is, not masked). Otherwise `srLog.error` receives `{ event: 'listener-error', name, msg }` (`msg` masked; `name` is `change` or `end`), and with `useShowLog` the console prints `change listener failed` or `end listener failed` with the masked error. If the `error` listener itself throws, both errors are recorded (the second with `name: 'error'`). As with any `EventEmitter`, listeners registered after the throwing one are not called for that emission.
+- **Not caught**: rejections of `async` listeners. Handle errors inside your `async` listener; an unhandled one ends a Node.js process by default.
+- **Migration**: do not use a throwing listener to stop a round.
+
+### A broken delete tag no longer stops the debounce retake
+Applies to the release after 1.0.78.
+
+- **Before**: with `timeToleranceRemove > 0`, when one tag file in `fdTagRemove` could not be parsed (or read), the retake stopped at that tag in every round, so the pending removals of the tags after it were not executed. A tag whose `time` was missing or unreadable (for example `{}`) was never due and was not reported. When an item whose tag could not be parsed appeared again, releasing the tag failed.
+- **Now**: each tag is processed separately. A failed tag, including one whose `time` is missing or invalid (`msg: 'invalid time in tag file'`), records an `error` event `proc-coreRetake` (`{ event, [keyId], from: 'debounce', msg }`) and the other tags are processed. The failed tag file is kept as it is (not deleted or rewritten, and its removal is not executed), and it is reported again in every round. When the item appears again and `funAdd` succeeds, its tag file is deleted without being read.
+- **Migration**: fix or remove a broken tag file in `fdTagRemove`. `time` must have the form `YYYY-MM-DDTHH:mm:ss` followed by `Z` or `±HH:mm` (the form the package writes); other forms, such as a date only or a time with milliseconds, are now reported instead of being parsed. Rewriting the file as `{"time":"2000-01-01T00:00:00Z","hash":""}` lets the pending removal proceed; deleting it discards that pending removal (unless the item is reported as removed again).
+
 ### A failed item no longer cancels the round
 Applies to the release after 1.0.76.
 

@@ -9,12 +9,16 @@
 |---|---|---|
 | R-01 | `funGetNew`、`funGetCurrent` 之回傳(`await` 後)須為陣列;非陣列取消本輪並記錄錯誤 | 已做 |
 | R-02 | 呼叫 wsemi 列舉函數(`fsTreeFolder` 等)須以設定物件明寫層數意圖,不用舊式數字或省略第 2 參數 | 已做 |
-| R-03 | 逐項處理(`funRemove`、`funAdd`、`funModify`)之單項失敗不中止本輪;失敗項記錄並下輪重試;本輪結果交 `funBeforeEnd` 與 `end` | 已做(防抖補掃不在範圍,見狀態) |
+| R-03 | 逐項處理(`funRemove`、`funAdd`、`funModify`)之單項失敗不中止本輪;失敗項記錄並下輪重試;本輪結果交 `funBeforeEnd` 與 `end` | 已做 |
+| R-04 | 刪除 tag 之處置:補掃單一 tag 失敗(含時間缺漏或無效)不中止其餘、保留並記 error 事件;新增路徑釋放 tag 不讀取內容直接刪除 | 已做 |
+| R-05 | 對外之錯誤訊息與 console 之錯誤值一律以 wsemi 遮罩函數遮憑證 | 已做 |
+| R-06 | 使用端紀錄函數(`srLog.info`／`warn`／`error`)失效(同步拋錯、reject)一律接住,不影響偵測流程 | 已做 |
+| R-07 | 事件派發(`change`、`end`)以 wsemi `evEmit` 隔離監聽函數之同步拋錯,不影響偵測流程 | 已做 |
 
 ## R-01 `funGetNew`／`funGetCurrent` 回傳須為陣列
 
 **規則**
-1. `src/WDataScheduler.mjs` 之主階段(`stageMain`)於呼叫 `funGetNew()`、`funGetCurrent()` 並 `await` 後,回傳值須通過 `isarr`(`wsemi/src/isarr.mjs`)檢查,在該函數自己的 `try` 內檢查,不合即 `throw new Error('funGetNew must return an array')`／`'funGetCurrent must return an array'`,沿用該階段既有之錯誤路徑(`console.log(err)`〔`useShowLog`〕＋`srLogError({ event, msg })`＋`msgExit = 'error at <event>'`＋`cancel-stage-main`),不進入比對,`funAdd`／`funModify`／`funRemove` 皆不被呼叫.
+1. `src/WDataScheduler.mjs` 之主階段(`stageMain`)於呼叫 `funGetNew()`、`funGetCurrent()` 並 `await` 後,回傳值須通過 `isarr`(`wsemi/src/isarr.mjs`)檢查,在該函數自己的 `try` 內檢查,不合即 `throw new Error('funGetNew must return an array')`／`'funGetCurrent must return an array'`,沿用該階段既有之錯誤路徑(`console.log`〔`useShowLog`〕＋`srLogError({ event, msg })`〔兩者依 R-05 遮憑證〕＋`msgExit = 'error at <event>'`＋`cancel-stage-main`),不進入比對,`funAdd`／`funModify`／`funRemove` 皆不被呼叫.
 2. 訊息固定,**不帶回傳值**.
 3. 不把非陣列視同 `[]`(自有套件不留相容路徑).`undefined`、`null`、字串、數字、物件(含空物件與單一筆資料物件)一律視為非陣列.
 4. 合法輸入之既有行為不變:`funGetCurrent` 回 `[]`(首次執行)→ 全數新增;`funGetNew` 回 `[]` → 既有之 `cancel-stage-main`(`msg: 'no data'`),非錯誤.
@@ -53,9 +57,9 @@
 
 **規則**
 1. `src/WDataScheduler.mjs` `stageMain` 之三個逐項處理迴圈(`r.del`、`r.add`、`r.diff`):任一項之使用端函數同步拋錯或其 Promise 被 reject,或其後之任務狀態更新(`otkActualSrc`、`otkSrc`、刪除 tag)拋錯,只記該項失敗;不設 `msgExit`、不中止本輪,其餘項與其後階段照常處理.各項回呼不得向 `pmSeries` 拋錯(`pmSeries` 遇 reject 即停).
-2. 失敗以單一出口 `failItem(mode, event, id, msg, err)` 記錄:列入結果 `failed`(`{ id, mode, event, msg }`,`msg` 固定詞彙 `funRemove failed`／`funAdd failed`／`funModify failed`／`failed to update task state`,不含原錯誤訊息)、`console.log(err)`(`useShowLog`)、`srLogError({ event, [keyId]: id, msg: 原錯誤訊息 })`;呼叫後立即 `return`(不更新任務狀態、不列入 `success`).
+2. 失敗以單一出口 `failItem(mode, event, id, msg, err)` 記錄:列入結果 `failed`(`{ id, mode, event, msg }`,`msg` 固定詞彙 `funRemove failed`／`funAdd failed`／`funModify failed`／`failed to update task state`,不含原錯誤訊息)、`console.log`(`useShowLog`)、`srLogError({ event, [keyId]: id, msg: 原錯誤訊息 })`(console 與 msg 依 R-05 遮憑證);呼叫後立即 `return`(不更新任務狀態、不列入 `success`).
 3. 兩段皆未拋錯才列入 `success[mode]`;`id` 取自呼叫使用端函數前之 `v[keyId]`.未給予 `funAdd` 等函數者視為成功.
-4. 逐項處理之紀錄與輸出各自隔離(`safeCall`、`srLogInfoItem`),通道(srLog、change 監聽函數、console)同步拋錯不影響各項結果與其餘項.
+4. 通道(srLog、change 監聽函數、console)同步拋錯不影響各項結果與其餘項:srLog 依 R-06(`callSrLog`)、監聽函數依 R-07(`emitEv`)於派發層隔離,故 `srLog*` 不拋錯;console 輸出以 `safeCall` 隔離.
 5. 有失敗項時,三迴圈後發 1 筆 warn 事件 `fail-items-stage-main`(`numFail`、`items`〔失敗項副本〕、`msg: 'some items failed'`);全部成功時不發.
 6. 本輪結果 `{ success: { add, modify, remove }, failed, msgCancel }` 一律經 `getResRound()` 取副本交付:`funBeforeEnd(結果)` 與 `end` 事件各一份.`msgCancel` 於主階段每一取消站點(`cancelStageMain`)與開始前階段錯誤處設定,完成逐項處理者為 `''`.使用端以 `success` 判定已完成項.
 7. 階段層級(`funAfterStart`、`funGetNew`、`funGetCurrent`、比對、`no data`、`no difference`)之取消行為與事件不變.
@@ -68,8 +72,88 @@
 - `success[mode].push` 3 站,已套
 - `cancelStageMain` 呼叫 6 站(getNew、getCurrent、無數據、比對、無法計算、無差異)＋開始前階段 `msgCancel` 1 站,已套
 - `getResRound()` 交付 3 站(warn 事件、`funBeforeEnd`、`end`),已套
-- 未套:`coreRetake` 之逐 tag 處理(刪除防抖補掃)遇錯仍中止其餘 tag(非 add／modify／remove 之逐項處理,見狀態〈已知缺口〉)
+- 防抖補掃(`coreRetake`)之逐 tag 處理非 add／modify／remove 之逐項處理,依 R-04
 
 **判準**:`test/unit-itemFail.test.mjs`、`test/unit-srLog.test.mjs` 全綠;單點變異(中止迴圈、漏記或誤記、固定訊息互換、缺 `return`、副本改為參照、缺傳結果、缺設 `msgCancel`、通道不隔離)皆須轉紅(變異證據見 `sgud/exp/experience.md`).
 
 **測試對照**:`test/unit-itemFail.test.mjs`——三階段 × 壞項在前／中／後、多個與全部失敗、同步拋錯／reject／非 Error 值／await 後拋錯、任務狀態更新失敗(三階段)、刪除防抖、紀錄與輸出通道失效、下輪重試至成功、結果之副本與 `keyId`、階段層級取消之結果;`test/unit-srLog.test.mjs`——失敗時之事件序列、warn 紀錄與 console 輸出.
+
+## R-04 刪除 tag 之處置
+
+**規則**
+1. `src/WDataScheduler.mjs` `coreRetake` 之 `pmSeries(vfpsRemove, …)` 回呼逐 tag `try`／`catch`,回呼不得向 `pmSeries` 拋錯(`pmSeries` 遇 reject 即停).
+2. 失敗(內容不可解析、時間缺漏或無效、讀取或刪除失敗等任何拋錯):`console.log(maskDiagErr(err))`(`useShowLog`,包 `safeCall`)＋`srLogError({ event: eventNameProcCoreRetake, [keyId]: v.name, from: 'debounce', msg: maskDiagText(getErrorMessage(err)) })`,續下一個 tag.
+3. 補掃時 tag 之 `time` 須通過 `istimeTZ`(`wsemi/src/istimeTZ.mjs`;`YYYY-MM-DDTHH:mm:ss` 加 `Z` 或 `±HH:mm`,即 `addTagCore` 以 `now2str` 所寫之格式),不合即拋固定訊息 `invalid time in tag file`(不帶內容);只在比時間之路徑檢查(`checkTime`),`checkTagRemove(…, { checkTime: false })` 只看檔案存在.不得讓無法判讀之時間比成永不超時而靜默保留.
+4. 補掃失敗之 tag 檔**保留原狀**:不刪除、不改寫、不隔離,不移除觸發任務(`otkSrc`);每輪重新回報(無法判讀時不執行刪除,並提示).
+5. 新增路徑(待刪之項目再次出現且 `funAdd` 成功):`releaseTagCore` **不讀取、不解析**內容,直接刪除(釋放即取消待刪);刪除失敗依 R-03(固定訊息 `failed to update task state`、error 事件 `msg` 遮憑證),tag 保留、下輪重試.
+6. JSDoc(`opt.timeToleranceRemove`)與 README〈Breaking changes〉須載明處置、時間格式與復原方式(改寫為 `{"time":"2000-01-01T00:00:00Z","hash":""}` 使待刪執行;刪除檔即放棄該待刪,除非該項再被列為刪除).
+
+**why**:任一 tag 檔不可解析使補掃中止,其後之 tag 每輪都不處理(排程第 709 項,實測);壞 tag 之項目再次出現時釋放失敗而每輪列 `failed`;時間缺漏或無效之 tag(`dayjs(undefined)` 為現在、無效日期之差為 `NaN`)永不超時且無提示(皆實測).
+
+**站點全集**(盤點指令:Grep `pmSeries\(vfpsRemove|JSON\.parse|releaseTagRemove\(|checkTagRemove\(` 於 `src/`)
+- `coreRetake` 之逐 tag 回呼:1 站,已套
+- `JSON.parse` 僅 `checkTagCore` 之比時間路徑 1 站(其後接時間格式檢查),由補掃之 `try` 接住
+- `releaseTagRemove` 呼叫 2 站(新增路徑、補掃),皆不解析
+- `checkTagRemove` 呼叫 3 站:刪除路徑與新增路徑以 `checkTime: false`,補掃以 `checkTime: true`
+
+**判準**:`test/unit-retakeBadTag.test.mjs`、`test/unit-releaseTag.test.mjs` 全綠;植入「拿掉逐 tag 接住／靜默吞掉／事件名或主鍵欄位錯／刪除壞 tag／釋放時讀取或解析／忽略刪除錯誤／不刪／不檢查時間／只查字串或 dayjs 可解析／訊息帶內容／檢查移到只看存在之路徑」皆須轉紅.
+
+**測試對照**:`test/unit-retakeBadTag.test.mjs`——壞 tag 於前中後(截斷、非 JSON、空檔)兩輪、時間缺漏或無效 11 種與 `Z` 時區、本套件所寫之 tag、自訂 `keyId` 與事件名、讀取失敗、監聽函數拋錯;`test/unit-releaseTag.test.mjs`——六種內容再次出現即刪除、不讀取、`funAdd` 失敗保留、刪除失敗與下輪成功.
+
+## R-05 對外錯誤訊息與 console 錯誤值之憑證遮罩
+
+依跨套件規格〈診斷輸出與遮罩〉D1、D3(只遮憑證).
+
+**規則**
+1. `error` 事件(change 事件與 `srLog.error`)之 `msg`,凡取自外來錯誤者一律 `maskDiagText(getErrorMessage(err))`.
+2. 輸出至 console 之錯誤值一律 `console.log(maskDiagErr(err))`:無應處理者原物件輸出,有者(含憑證,或含無法檢查之內容)輸出保型副本.**不得**以 `maskDiagText(err)` 處理物件(非字串原樣回傳,等於未遮).
+3. 本套件自組之固定訊息(結果 `failed[].msg`、取消訊息、`srLog.<level> failed`)不經遮罩,亦不內插外來值.
+4. 事件名與欄位不因遮罩改變;不另寫遮罩實作,不加本套件秘密清單(本套件無帳密類選項).
+
+**why**:使用端函數拋出之錯誤常帶連線字串或標頭(排程第 710 項,實測原文外洩).
+
+**站點全集**(盤點指令:Grep `catch \(|\.catch\(|console\.log\(|getErrorMessage` 於 `src/`)
+- 有輸出之 catch 9 站,每站 event msg 與 console 各 1:`failItem`(6 個逐項 catch 共用)、`funAfterStart`、`funGetNew`、`funGetCurrent`、比對、`funBeforeEnd`、`coreDetect`、補掃逐 tag、補掃整體
+- 不輸出之 catch(不需遮):`safeCall`、`warnSrLogFail` 與 `logListenerError` 內之 console 保護、三個階段之 `.catch(() => {})`;`callSrLog` 之接住只輸出固定訊息
+- 監聽函數之錯誤(R-07)由 wsemi `evEmit` 交給 `funLog` 之細節已遮憑證,`logListenerError` 直接使用,不重遮
+
+**判準**:`test/unit-maskDiag.test.mjs` 全綠;逐站拿掉 console 或 msg 之遮罩(18 項)、console 改為遮罩字串、改為 `maskDiagText(err)` 皆須轉紅.
+
+**測試對照**:`test/unit-maskDiag.test.mjs`——上列 9 站各一案(逐項三模式)、解析錯誤帶入 tag 檔內容、無憑證時原物件輸出、附加屬性之憑證、非 Error 值;共用語料(`wsemi/src/_diagCases.mjs`,規格 D5)之 wire 案 T07、K09、R01 經逐項呼叫點重跑(R07 固定詞彙原樣由 `unit-itemFail` 之固定訊息斷言覆蓋;其餘 wire 案以已登錄秘密為前提或測本套件未用之函數,不適用).
+
+**依主控裁定不套**:規格 D2(預設只輸出安全摘要、`opt.logDetail`／`opt.funLog`)——本套件維持遮憑證後之原錯誤訊息(排程使用端函數之錯誤,只給摘要難以查故障);適用範圍由跨套件規格另行註明.
+
+## R-06 使用端紀錄函數失效之隔離
+
+**規則**
+1. 使用端 `srLog.info`／`warn`／`error` 一律經 `callSrLog(level, args)` 呼叫;`srLogInfo`／`srLogWarn`／`srLogError` 不直接回傳使用端函數之回傳值.
+2. 同步拋錯、回傳之 Promise 或 thenable 被 reject 一律接住;不等待回傳值;偵測流程之事件序列、結果與任務狀態與紀錄函數正常時相同.
+3. `useShowLog` 時輸出固定訊息 `srLog.<level> failed`,不回顯原錯誤;console 本身拋錯亦不得外拋(同步與 reject 兩路徑).
+4. JSDoc(`opt.srLog`)與 README〈Breaking changes〉須載明.
+
+**why**:async 紀錄函數 reject 成為未處理之 rejection,Node 預設結束行程;同步拋錯者依拋錯位置取消本輪或外溢(排程第 724 項,實測).
+
+**站點全集**(盤點指令:Grep `srLog\.(info|warn|error)\(|srLog\[level\]|callSrLog\(` 於 `src/`)
+- `callSrLog` 之 `srLog[level]` 呼叫 1 處;`callSrLog` 呼叫 3 站(info、warn、error),無其他直接呼叫
+
+**判準**:`test/unit-srLogFail.test.mjs` 全綠(子行程,沿用 Node 預設之 unhandled rejection 處置);植入「拿掉同步接住／拿掉 reject 接住／任一層級不經 `callSrLog`／console 無保護／忽略 `useShowLog`／回顯原文／只認原生 Promise／靜默吞掉」皆須轉紅.
+
+**測試對照**:`test/unit-srLogFail.test.mjs`(子行程腳本 `test/tools/faultChild.mjs`,起子行程之共用函數 `test/tools/runFaultChild.mjs`)——失效形式 4 種(同步、reject、延後 reject、thenable)× 層級 4(info、warn、error、全部)、正常與 resolve 之對照、`useShowLog: false`、console 拋錯.
+
+## R-07 事件派發之監聽函數隔離
+
+**規則**
+1. 使用端事件一律經 `emitEv(name, msg)`(wsemi `evEmit`,`tag: 'w-data-scheduler'`、`funLog: reportListenerError`)派發;`src/` 內不直接呼叫 `ev.emit`.
+2. 監聽函數同步拋錯不中止流程、不使行程結束;同一次派發排於其後之監聽函數不被呼叫(EventEmitter 語意).
+3. 使用端監聽回傳物件之 `error` 事件者,由 `evEmit` 交其 `{ fun: 'listener', name, msg, args }`(`msg` 為原值,屬程式化通道);否則 `logListenerError` 記 `srLog.error({ event: 'listener-error', name, msg })`(未提供 `error` 函數者略過),`useShowLog` 時 console 輸出 `<name> listener failed` 與錯誤;`error` 監聽函數本身拋錯時兩者各記(後者 `name: 'error'`).
+4. 紀錄只經 `callSrLog` 與 console(console 拋錯不外拋),**不得**再派發 `change`(拋錯之監聽函數會遞迴).
+5. `async` 監聽函數之 reject 不攔截,由監聽函數自行處理;README 與 JSDoc 須載明.
+
+**why**:監聽函數於階段層級事件拋錯會取消該階段,於 `end` 或錯誤處理內拋錯成為未處理之 rejection 使行程結束(實測).
+
+**站點全集**(盤點指令:Grep `ev\.emit|emitEv\(` 於 `src/`)
+- `emitEv` 呼叫 7 站:`srLogInfo`／`srLogWarn`／`srLogError` 各 2(有無使用端函數)、`end` 1;`ev.emit` 0 站
+
+**判準**:`test/unit-listenerFail.test.mjs` 全綠;植入「任一派發站改回 `ev.emit`／不給 `funLog`／忽略 `useShowLog`／console 無保護／再派發 change／漏記 `error` 監聽函數之錯誤／不查 `srLog.error` 是否為函數／不紀錄」皆須轉紅(遞迴類變異用有界版,無界版使行程耗盡資源).
+
+**測試對照**:`test/unit-listenerFail.test.mjs`——`change` 監聽函數於全部／info／warn／error 事件拋錯 × 有無 `srLog`、`end` 監聽函數、拋字串、`error` 監聽函數(接收、本身拋錯)、`useShowLog: false`、紀錄通道同時失效、`async` 監聽函數(自行處理／未處理).
