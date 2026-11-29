@@ -13,10 +13,19 @@ export let dirsOf = (fd) => {
 }
 
 
+//recordsOf, 單一案例之任務狀態紀錄(actual: 完整任務, trigger: 觸發任務), 供讀寫紀錄; 紀錄資料夾無法使用或讀寫失敗時fsTaskCp拋錯
+export let recordsOf = (fd) => {
+    let { fdTaskCpActualSrc, fdTaskCpSrc } = dirsOf(fd)
+    return {
+        actual: fsTaskCp(fdTaskCpActualSrc, fdTaskCpActualSrc).buildSrc(),
+        trigger: fsTaskCp(fdTaskCpSrc, fdTaskCpSrc).buildSrc(),
+    }
+}
+
+
 //hasTrigger, 觸發任務(fdTaskCpSrc)內是否仍有該主鍵
 export let hasTrigger = (fd, id) => {
-    let { fdTaskCpSrc } = dirsOf(fd)
-    return fsTaskCp(fdTaskCpSrc, fdTaskCpSrc).buildSrc().get(id) !== ''
+    return recordsOf(fd).trigger.get(id) !== ''
 }
 
 

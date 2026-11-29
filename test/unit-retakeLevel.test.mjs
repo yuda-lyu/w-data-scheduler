@@ -3,6 +3,7 @@ import path from 'path'
 import w from 'wsemi'
 import assert from 'assert'
 import fsTreeFolder from 'wsemi/src/fsTreeFolder.mjs'
+import isPathInside from 'wsemi/src/isPathInside.mjs'
 import WDataScheduler from '../src/WDataScheduler.mjs'
 
 
@@ -37,12 +38,6 @@ describe('retakeLevel', function() {
         }
     }
 
-    //isUnder, 路徑p是否位於資料夾fd之下(不含fd本身)
-    let isUnder = (p, fd) => {
-        let rel = path.relative(path.resolve(fd), p)
-        return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel)
-    }
-
     //mkTree, 建立含多層子夾之測試樹: sub/n1.json, sub/deeper/n2.json
     let mkTree = (fd) => {
         w.fsCleanFolder(fd)
@@ -68,7 +63,7 @@ describe('retakeLevel', function() {
         finally {
             spyAll.restore()
         }
-        let cntAllSub = spyAll.calls.filter((p) => isUnder(p, fd)).length
+        let cntAllSub = spyAll.calls.filter((p) => isPathInside(fd, p)).length
         assert.ok(cntAllSub >= 2, 'exhaustive must read sub folders') //讀sub與sub/deeper
         assert.ok(rAll.some((v) => v.name === 'n2.json'), 'exhaustive must list nested files')
 
@@ -82,7 +77,7 @@ describe('retakeLevel', function() {
             spy1.restore()
         }
         let cnt1Root = spy1.calls.filter((p) => p === path.resolve(fd)).length
-        let cnt1Sub = spy1.calls.filter((p) => isUnder(p, fd)).length
+        let cnt1Sub = spy1.calls.filter((p) => isPathInside(fd, p)).length
         assert.ok(cnt1Root === 1, 'level 1 must read root once')
         assert.ok(cnt1Sub === 0, 'level 1 must not read sub folders')
         assert.ok(!r1.some((v) => v.name === 'n1.json' || v.name === 'n2.json'), 'level 1 must not list nested files')
@@ -169,7 +164,7 @@ describe('retakeLevel', function() {
 
         //S1, 讀了[刪除tag]資料夾本身, 沒讀其子夾
         let cntRoot = r3.calls.filter((p) => p === path.resolve(fdTagRemove)).length
-        let cntSub = r3.calls.filter((p) => isUnder(p, fdTagRemove)).length
+        let cntSub = r3.calls.filter((p) => isPathInside(fdTagRemove, p)).length
         assert.ok(cntRoot >= 1, 'retake must read the tag folder')
         assert.ok(cntSub === 0, `retake must not read sub folders of the tag folder, got ${cntSub}`)
 

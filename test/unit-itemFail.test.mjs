@@ -1,4 +1,5 @@
 import fs from 'fs'
+import path from 'path'
 import w from 'wsemi'
 import assert from 'assert'
 import fsTaskCp from 'wsemi/src/fsTaskCp.mjs'
@@ -15,6 +16,7 @@ import WDataScheduler from '../src/WDataScheduler.mjs'
 //  I7. 紀錄與輸出通道(srLog.info/warn/error、change監聽函數、console.log)同步拋錯不影響各項之結果與其餘項
 //  I8. 階段層級之錯誤(funAfterStart、funGetNew、funGetCurrent、比對)與無數據、無差異維持取消本輪: success與failed皆空, msgCancel為取消訊息; 完成逐項處理者msgCancel為空字串
 //  I9. 未提供funAdd等函數時該項視為成功
+//  I10. 任務狀態紀錄(fdTaskCpActualSrc、fdTaskCpSrc)之讀取、解析或寫入失敗(fsTaskCp拋錯)使該項列failed('failed to update task state'), error事件msg為其固定訊息, 該項不列success, 其餘項照常
 describe('itemFail', function() {
 
     this.timeout(30000)
@@ -98,11 +100,25 @@ describe('itemFail', function() {
         let msConsole = []
         let before = []
 
+        //restore, 前一次onCall所設狀況之還原函數(於下一次呼叫或本輪結束時執行)
+        let restore = null
+        let doRestore = () => {
+            if (restore) {
+                let f = restore
+                restore = null
+                f()
+            }
+        }
+
         //funOf, 依o.fail指定之id與形式令其失敗
         let funOf = (mode) => {
             return (v) => {
                 let id = v[keyId]
                 calls.push(`${mode}:${id}`)
+                doRestore()
+                if (o.onCall) {
+                    restore = o.onCall(mode, id, { fdTaskCpActualSrc, fdTaskCpSrc }) || null
+                }
                 let kind = fail[mode] ? fail[mode][id] : undefined
                 if (kind === 'sync') {
                     throw new Error(`secret-${mode}-${id}`)
@@ -209,6 +225,7 @@ describe('itemFail', function() {
         }
         finally {
             console.log = consoleLogOri
+            doRestore()
         }
 
         //state, 任務狀態紀錄(僅成功處理者應被記錄)
@@ -436,6 +453,76 @@ describe('itemFail', function() {
             assert.strict.deepEqual([r.state.actual(id), r.state.trigger(id)], [false, false])
             assert.strict.deepEqual(r.msChange.filter((v) => String(v.event).startsWith('cancel-')), [])
         })
+    }
+
+    //breakRecord, 令某一紀錄檔讀取、解析或寫入失敗, 回傳還原函數
+    let breakRecord = (kind, fpRecord) => {
+        let fp = path.resolve(fpRecord)
+        if (kind === 'corrupt') {
+            let ori = fs.existsSync(fp) ? fs.readFileSync(fp, 'utf8') : null
+            fs.writeFileSync(fp, 'not json', 'utf8')
+            return () => {
+                if (ori === null) {
+                    fs.rmSync(fp)
+                }
+                else {
+                    fs.writeFileSync(fp, ori, 'utf8')
+                }
+            }
+        }
+        let name = kind === 'read' ? 'readFileSync' : 'renameSync'
+        let ori = fs[name]
+        fs[name] = function(...args) {
+            if (path.resolve(String(args[kind === 'read' ? 0 : 1])) === fp) {
+                throw Object.assign(new Error(`mock ${name}`), { code: kind === 'read' ? 'EPERM' : 'ENOSPC' })
+            }
+            return ori.apply(this, args)
+        }
+        return () => {
+            fs[name] = ori
+        }
+    }
+
+    //I10, 紀錄讀寫失敗之固定訊息(wsemi fsTaskCp)
+    let msgRecord = {
+        read: 'failed to read task record',
+        corrupt: 'invalid task record: must be a JSON object',
+        write: 'failed to write task record',
+    }
+
+    for (let [mode, id] of [['remove', 'r2'], ['add', 'a2'], ['modify', 'm2']]) {
+        for (let which of ['fdTaskCpActualSrc', 'fdTaskCpSrc']) {
+            for (let kind of ['read', 'corrupt', 'write']) {
+                it(`${mode}階段任務狀態紀錄(${which})${kind}失敗(${id}): 該項列failed不列success, 其後各項照常`, async function() {
+                    let r = await run({
+                        tag: `rec_${mode}_${which}_${kind}`,
+                        onCall: (m, i, dirs) => {
+                            if (m === mode && i === id) {
+                                return breakRecord(kind, `${dirs[which]}/fpHash.json`)
+                            }
+                        },
+                    })
+                    assert.strict.deepEqual(r.calls, allCalls())
+                    let failed = [recOf(mode, id, msgState)]
+                    assert.strict.deepEqual(r.endArg, expectResult(failed))
+                    assert.strict.deepEqual(r.before, [expectResult(failed)])
+                    assert.strict.deepEqual(itemErrors(r), [{ type: 'error', event: evByMode[mode], id, msg: msgRecord[kind] }])
+                    assert.ok(!r.msChange.some((v) => v.event === evByMode[mode] && v.id === id && v.msg === 'done'))
+                    assert.strict.deepEqual(r.msChange.filter((v) => String(v.event).startsWith('cancel-')), [])
+                    //I5, 其餘新增與變更項照常記錄; 失敗項於失敗之紀錄不記錄
+                    for (let m of ['add', 'modify']) {
+                        for (let x of ids[m]) {
+                            if (!(m === mode && x === id)) {
+                                assert.strict.deepEqual([x, r.state.actual(x), r.state.trigger(x)], [x, true, true])
+                            }
+                        }
+                    }
+                    if (mode !== 'remove') {
+                        assert.strict.equal(r.state[which === 'fdTaskCpActualSrc' ? 'actual' : 'trigger'](id), false)
+                    }
+                })
+            }
+        }
     }
 
     it('刪除防抖下新增刪除tag失敗(該id之tag路徑為資料夾): 記為失敗, 其後各項照常', async function() {

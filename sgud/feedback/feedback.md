@@ -14,3 +14,5 @@
 | 2026-11-29 | 自有套件 | w-dwdata-builder(測試;承接上列同日 `unit-syncCurrent` 之建議) | 前列建議之改寫法(`change` 監聽函數拋錯)因本套件本版隔離監聽函數而失效;改用「下載結果之項以拋錯之 `id` getter 使比對拋錯,並保留 console 拋錯」,已提交版與本版皆 31 passing,下游全套對本版 47 passing. | 下游沙箱複本實跑;本庫 `sgud/rule/rulebook.md` R-07 |
 | 2026-11-29 | 自有套件 | wsemi(`evEmit`) | 監聽函數拋錯時,有 `error` 監聽者收到拋出之原值(未遮),`funLog` 路徑則遮憑證;跨套件之診斷遮罩規格要求對外 `'error'` 事件之外來值遮憑證.建議 `evEmit` 提供遮罩選項,或規格註明此程式化通道不在遮罩範圍. | `wsemi` 1.9.84 `src/evEmit.mjs`(檔頭〈通報之輸出〉段與 `emit('error', …)`) |
 | 2026-11-29 | 全域技能 | role-coder-for-test(§10 變異) | 建議補一條:遞迴或迴圈類之變異一律寫成有界版(只多做一次),無界版會耗盡記憶體使 mocha worker 中止而非斷言轉紅,且可能影響同機其他工作. | 本庫實測:無界遞迴變異使 mocha worker 以離開碼 134 中止;有界版 8 案斷言轉紅 |
+| 2026-11-29 | 自有套件 | wsemi(`fsTaskCp`) | 承接 2026-11-28 同對象之列:wsemi 1.9.86 起紀錄讀寫失敗拋出、紀錄資料夾不可用時建立即拋錯,本庫本日配合(R-08). | `wsemi` 1.9.86 `src/fsTaskCp.mjs`(檔頭 JSDoc);本庫 `test/unit-taskRecord.test.mjs` |
+| 2026-11-29 | 全域技能 | role-coder-for-test(references/pre-red-baseline.md) | 建議補「相依升版」之修前基準取法:升版前先把舊版相依之原始碼(與測試工具所用之打包檔)存到鏡像根之 `node_modules`,否則修前紅與新舊對照只能重新下載舊版;只存 `src` 而測試以套件名匯入打包檔者整檔載入失敗,易誤讀為紅. | 本庫本日:鏡像根缺 `dist/wsemi.umd.js` 時 4 檔 `Uncaught error outside test suite`(0 passing);補檔後 55 passing/41 failing |

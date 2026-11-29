@@ -9,7 +9,7 @@ import { dirsOf, hasTrigger, runRound } from './tools/runScheduler.mjs'
 //  A1. 待刪項目再次出現而funAdd成功時, 其刪除tag直接刪除(不讀取內容, 內容無法判讀者亦然): 該項列success.add, 發release-tag與done, 無失敗
 //  A2. 其後之輪不再有該tag之任何錯誤
 //  A3. funAdd失敗時tag保留
-//  A4. 刪除失敗依既有處置: 該項列failed(固定訊息'failed to update task state'), error事件msg為原錯誤訊息, tag保留; 可刪除後下一輪成功
+//  A4. 刪除失敗依既有處置: 該項列failed(固定訊息'failed to update task state'), error事件msg為固定訊息'failed to delete tag file'(系統錯誤碼設於錯誤物件之code, 見console), tag保留; 可刪除後下一輪成功
 //同一輪之防抖補掃約於1秒後才列舉tag資料夾, 壞tag亦不由補掃刪除(保留), 故tag之刪除僅能來自新增路徑
 describe('releaseTag', function() {
 
@@ -116,7 +116,7 @@ describe('releaseTag', function() {
         }
         let r = null
         try {
-            r = await s.back()
+            r = await s.back({ useShowLog: true })
         }
         finally {
             fs.unlinkSync = ori
@@ -124,7 +124,10 @@ describe('releaseTag', function() {
         assert.strict.deepEqual(r.endArg.failed.map((v) => [v.id, v.mode, v.msg]), [['k1', 'add', 'failed to update task state']])
         assert.strict.deepEqual(r.endArg.success.add, [])
         let errs = r.msChange.filter((v) => v.type === 'error' && v.event === 'proc-add-callfun-add')
-        assert.strict.deepEqual(errs.map((v) => v.msg), ['Error: operation failed (code EPERM)'])
+        assert.strict.deepEqual(errs.map((v) => v.msg), ['failed to delete tag file'])
+        //固定訊息之錯誤物件帶系統錯誤碼(同輪補掃對本案之壞tag另有輸出, 依訊息篩選)
+        let es = r.msConsole.flat().filter((v) => v instanceof Error && v.message === 'failed to delete tag file')
+        assert.strict.deepEqual(es.map((v) => v.code), ['EPERM'])
         assert.strict.equal(fs.readFileSync(s.fp, 'utf8'), 'broken')
         //下一輪可刪除
         let r2 = await s.back()

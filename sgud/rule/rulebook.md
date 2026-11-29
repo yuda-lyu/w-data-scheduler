@@ -14,6 +14,8 @@
 | R-05 | 對外之錯誤訊息與 console 之錯誤值一律以 wsemi 遮罩函數遮憑證 | 已做 |
 | R-06 | 使用端紀錄函數(`srLog.info`／`warn`／`error`)失效(同步拋錯、reject)一律接住,不影響偵測流程 | 已做 |
 | R-07 | 事件派發(`change`、`end`)以 wsemi `evEmit` 隔離監聽函數之同步拋錯,不影響偵測流程 | 已做 |
+| R-08 | 任務狀態紀錄之失敗回報:紀錄資料夾不可用於建構時拒絕;紀錄讀寫失敗使該項列 `failed`／該 tag 記 error | 已做 |
+| R-09 | 以主鍵值組刪除 tag 檔名前以 wsemi `isFileName`＋`isPathInside` 判定,不合者不寫不刪 tag 檔、該項列 `failed` | 已做 |
 
 ## R-01 `funGetNew`／`funGetCurrent` 回傳須為陣列
 
@@ -56,7 +58,7 @@
 ## R-03 逐項處理之單項失敗不中止本輪
 
 **規則**
-1. `src/WDataScheduler.mjs` `stageMain` 之三個逐項處理迴圈(`r.del`、`r.add`、`r.diff`):任一項之使用端函數同步拋錯或其 Promise 被 reject,或其後之任務狀態更新(`otkActualSrc`、`otkSrc`、刪除 tag)拋錯,只記該項失敗;不設 `msgExit`、不中止本輪,其餘項與其後階段照常處理.各項回呼不得向 `pmSeries` 拋錯(`pmSeries` 遇 reject 即停).
+1. `src/WDataScheduler.mjs` `stageMain` 之三個逐項處理迴圈(`r.del`、`r.add`、`r.diff`):任一項之使用端函數同步拋錯或其 Promise 被 reject,或其後之任務狀態更新(`otkActualSrc`、`otkSrc`、刪除 tag;紀錄讀寫失敗之回報依 R-08,tag 檔名檢查依 R-09)拋錯,只記該項失敗;不設 `msgExit`、不中止本輪,其餘項與其後階段照常處理.各項回呼不得向 `pmSeries` 拋錯(`pmSeries` 遇 reject 即停).
 2. 失敗以單一出口 `failItem(mode, event, id, msg, err)` 記錄:列入結果 `failed`(`{ id, mode, event, msg }`,`msg` 固定詞彙 `funRemove failed`／`funAdd failed`／`funModify failed`／`failed to update task state`,不含原錯誤訊息)、`console.log`(`useShowLog`)、`srLogError({ event, [keyId]: id, msg: 原錯誤訊息 })`(console 與 msg 依 R-05 遮憑證);呼叫後立即 `return`(不更新任務狀態、不列入 `success`).
 3. 兩段皆未拋錯才列入 `success[mode]`;`id` 取自呼叫使用端函數前之 `v[keyId]`.未給予 `funAdd` 等函數者視為成功.
 4. 通道(srLog、change 監聽函數、console)同步拋錯不影響各項結果與其餘項:srLog 依 R-06(`callSrLog`)、監聽函數依 R-07(`emitEv`)於派發層隔離,故 `srLog*` 不拋錯;console 輸出以 `safeCall` 隔離.
@@ -84,8 +86,8 @@
 1. `src/WDataScheduler.mjs` `coreRetake` 之 `pmSeries(vfpsRemove, …)` 回呼逐 tag `try`／`catch`,回呼不得向 `pmSeries` 拋錯(`pmSeries` 遇 reject 即停).
 2. 失敗(內容不可解析、時間缺漏或無效、讀取或刪除失敗等任何拋錯):`console.log(maskDiagErr(err))`(`useShowLog`,包 `safeCall`)＋`srLogError({ event: eventNameProcCoreRetake, [keyId]: v.name, from: 'debounce', msg: maskDiagText(getErrorMessage(err)) })`,續下一個 tag.
 3. 補掃時 tag 之 `time` 須通過 `istimeTZ`(`wsemi/src/istimeTZ.mjs`;`YYYY-MM-DDTHH:mm:ss` 加 `Z` 或 `±HH:mm`,即 `addTagCore` 以 `now2str` 所寫之格式),不合即拋固定訊息 `invalid time in tag file`(不帶內容);只在比時間之路徑檢查(`checkTime`),`checkTagRemove(…, { checkTime: false })` 只看檔案存在.不得讓無法判讀之時間比成永不超時而靜默保留.
-4. 補掃失敗之 tag 檔**保留原狀**:不刪除、不改寫、不隔離,不移除觸發任務(`otkSrc`);每輪重新回報(無法判讀時不執行刪除,並提示).
-5. 新增路徑(待刪之項目再次出現且 `funAdd` 成功):`releaseTagCore` **不讀取、不解析**內容,直接刪除(釋放即取消待刪);刪除失敗依 R-03(固定訊息 `failed to update task state`、error 事件 `msg` 遮憑證),tag 保留、下輪重試.
+4. 補掃失敗之 tag 檔**保留原狀**:不刪除、不改寫、不隔離,不移除觸發任務(`otkSrc`);每輪重新回報(無法判讀時不執行刪除,並提示).滿足條件而釋放時**先移除觸發任務、後刪除 tag**:移除紀錄失敗(寫檔拋錯)時 tag 尚未動;刪除 tag 失敗時以先前讀得之值 `otkSrc.set(v.name, hashSrc)` 還原觸發任務再拋出(還原亦失敗者拋出還原之錯誤);成功時事件序列仍為 `release-tag`、`done`.
+5. 新增路徑(待刪之項目再次出現且 `funAdd` 成功):`releaseTagCore` **不讀取、不解析**內容,直接刪除(釋放即取消待刪);刪除結果以 `chkFsResult(r, 'failed to delete tag file')` 判定(固定訊息,系統錯誤碼設於 `code`);刪除失敗依 R-03(固定訊息 `failed to update task state`、error 事件 `msg` 為 `failed to delete tag file`),tag 保留、下輪重試.
 6. JSDoc(`opt.timeToleranceRemove`)與 README〈Breaking changes〉須載明處置、時間格式與復原方式(改寫為 `{"time":"2000-01-01T00:00:00Z","hash":""}` 使待刪執行;刪除檔即放棄該待刪,除非該項再被列為刪除).
 
 **why**:任一 tag 檔不可解析使補掃中止,其後之 tag 每輪都不處理(排程第 709 項,實測);壞 tag 之項目再次出現時釋放失敗而每輪列 `failed`;時間缺漏或無效之 tag(`dayjs(undefined)` 為現在、無效日期之差為 `NaN`)永不超時且無提示(皆實測).
@@ -96,7 +98,7 @@
 - `releaseTagRemove` 呼叫 2 站(新增路徑、補掃),皆不解析
 - `checkTagRemove` 呼叫 3 站:刪除路徑與新增路徑以 `checkTime: false`,補掃以 `checkTime: true`
 
-**判準**:`test/unit-retakeBadTag.test.mjs`、`test/unit-releaseTag.test.mjs` 全綠;植入「拿掉逐 tag 接住／靜默吞掉／事件名或主鍵欄位錯／刪除壞 tag／釋放時讀取或解析／忽略刪除錯誤／不刪／不檢查時間／只查字串或 dayjs 可解析／訊息帶內容／檢查移到只看存在之路徑」皆須轉紅.
+**判準**:`test/unit-retakeBadTag.test.mjs`、`test/unit-releaseTag.test.mjs` 全綠(補掃之順序與還原另見 R-08 判準);植入「拿掉逐 tag 接住／靜默吞掉／事件名或主鍵欄位錯／刪除壞 tag／釋放時讀取或解析／忽略刪除錯誤／不刪／不檢查時間／只查字串或 dayjs 可解析／訊息帶內容／檢查移到只看存在之路徑」皆須轉紅.
 
 **測試對照**:`test/unit-retakeBadTag.test.mjs`——壞 tag 於前中後(截斷、非 JSON、空檔)兩輪、時間缺漏或無效 11 種與 `Z` 時區、本套件所寫之 tag、自訂 `keyId` 與事件名、讀取失敗、監聽函數拋錯;`test/unit-releaseTag.test.mjs`——六種內容再次出現即刪除、不讀取、`funAdd` 失敗保留、刪除失敗與下輪成功.
 
@@ -114,7 +116,7 @@
 
 **站點全集**(盤點指令:Grep `catch \(|\.catch\(|console\.log\(|getErrorMessage` 於 `src/`)
 - 有輸出之 catch 9 站,每站 event msg 與 console 各 1:`failItem`(6 個逐項 catch 共用)、`funAfterStart`、`funGetNew`、`funGetCurrent`、比對、`funBeforeEnd`、`coreDetect`、補掃逐 tag、補掃整體
-- 不輸出之 catch(不需遮):`safeCall`、`warnSrLogFail` 與 `logListenerError` 內之 console 保護、三個階段之 `.catch(() => {})`;`callSrLog` 之接住只輸出固定訊息
+- 不輸出之 catch(不需遮):`safeCall`、`warnSrLogFail` 與 `logListenerError` 內之 console 保護、三個階段之 `.catch(() => {})`;只轉拋之 catch:`genTaskCp`(改拋固定訊息,R-08)、補掃之刪 tag 失敗還原(R-04 4);`callSrLog` 之接住只輸出固定訊息
 - 監聽函數之錯誤(R-07)由 wsemi `evEmit` 交給 `funLog` 之細節已遮憑證,`logListenerError` 直接使用,不重遮
 
 **判準**:`test/unit-maskDiag.test.mjs` 全綠;逐站拿掉 console 或 msg 之遮罩(18 項)、console 改為遮罩字串、改為 `maskDiagText(err)` 皆須轉紅.
@@ -157,3 +159,44 @@
 **判準**:`test/unit-listenerFail.test.mjs` 全綠;植入「任一派發站改回 `ev.emit`／不給 `funLog`／忽略 `useShowLog`／console 無保護／再派發 change／漏記 `error` 監聽函數之錯誤／不查 `srLog.error` 是否為函數／不紀錄」皆須轉紅(遞迴類變異用有界版,無界版使行程耗盡資源).
 
 **測試對照**:`test/unit-listenerFail.test.mjs`——`change` 監聽函數於全部／info／warn／error 事件拋錯 × 有無 `srLog`、`end` 監聽函數、拋字串、`error` 監聽函數(接收、本身拋錯)、`useShowLog: false`、紀錄通道同時失效、`async` 監聽函數(自行處理／未處理).
+
+## R-08 任務狀態紀錄之失敗回報
+
+**規則**
+1. 兩紀錄(`fdTaskCpActualSrc`、`fdTaskCpSrc`)之 `fsTaskCp` 於建構期以 `genTaskCp` 建立;拋錯(資料夾無法建立或使用、`fpHash.json` 已存在而非檔案、路徑含 NUL)時改拋固定訊息 `invalid <opt 名>: can not be created or used as a folder`(原錯誤有 `code` 者設於 `code`;不帶路徑與原錯誤訊息),`WDataScheduler` 回傳之 Promise reject,不進行偵測.`funGetNew`／`funGetCurrent` 之建構檢查先於此.
+2. `buildSrc()` 仍於 `coreDetect` 呼叫(補掃以 `waitFun` 等 `otkSrc` 之時序不變);不得把 `fsTaskCp` 之建立移回 `coreDetect`.
+3. 逐項處理之紀錄讀取、解析、寫入失敗(`fsTaskCp` 拋固定訊息)由 R-03 之任務狀態更新段接住,該項列 `failed`,不列 `success`.不得吞掉紀錄函數之拋錯.
+4. 補掃之紀錄讀寫失敗依 R-04 4(記 error、保留 tag 與觸發任務).
+5. JSDoc 與 README〈Breaking changes〉須載明.
+
+**why**:wsemi 1.9.86 之前紀錄讀寫失敗靜默,紀錄資料夾不可用時各項照列成功;1.9.86 起建立即拋錯、讀寫失敗拋出.若建立仍留在 `coreDetect` 內,刪除防抖下補掃會等 `otkSrc` 至 `waitFun` 逾次(預設 200 次×1000ms)才送出 `end`(實測 8 秒內未送達),且 `end` 之結果看似「無任何項」.
+
+**站點全集**(盤點指令:Grep `genTaskCp\(|fsTaskCp\(|(otkActualSrc|otkSrc)\.(get|set|remove)\(` 於 `src/`)
+- `genTaskCp` 呼叫 2 站、`fsTaskCp` 呼叫 1 站(在 `genTaskCp` 內),建構期
+- 逐項處理段:`remove` 2 站(刪除階段)、`set` 4 站(新增、變更階段各 2),皆在任務狀態更新段之 `try` 內
+- 補掃:`get` 2 站、`remove` 1 站、`set` 1 站(還原),皆在逐 tag 之 `try` 內
+- 同檔註解內之 `otkSrc.set(v.name, rModify.hash)`(已停用之變更 tag):不計站
+
+**判準**:`test/unit-taskRecord.test.mjs`、`test/unit-itemFail.test.mjs` 全綠;植入「建立移回 `coreDetect`／直接拋原錯誤／不設 `code`／吞掉建立之拋錯／補掃順序改回先刪 tag／不還原觸發任務／吞掉刪除或還原之錯誤／還原寫錯值」皆須轉紅.
+
+**測試對照**:`test/unit-taskRecord.test.mjs`——兩紀錄資料夾 × 位置為檔案、`fpHash.json` 為資料夾、上層為檔案(`code`)、含 NUL;建構錯誤先後;補掃之讀取失敗(兩紀錄)、移除寫入失敗、刪除 tag 失敗與還原、還原亦失敗.`test/unit-itemFail.test.mjs`——三階段 × 兩紀錄 × 讀取、解析、寫入失敗(18 案).
+
+## R-09 刪除 tag 之檔名檢查
+
+**規則**
+1. `addTagCore`、`checkTagCore`、`releaseTagCore` 一律以 `getFpTag(fdTag, fn)` 組 tag 檔路徑:`isFileName(fn)`(wsemi,不傳 `opt.platform`,依執行平台)且 `isPathInside(fdTag, fp)`(wsemi);不合拋固定訊息 `invalid key value for tag file`(不帶主鍵值),呼叫端不讀、不寫、不刪任何 tag 檔.
+2. 逐項處理之刪除與新增階段,於任務狀態更新段開頭、`timeToleranceRemove > 0` 時先以 `getFpTag(fdTagRemove, v[keyId])` 判定;不合者該項列 `failed`(R-03),**不更新任務狀態**.`funRemove`／`funAdd` 照常呼叫(判定在其後).
+3. 變更(modify)階段不用 tag,不檢查;`timeToleranceRemove <= 0` 不檢查.
+4. 補掃遇不合之檔名:依 R-04 記 error 事件(同固定訊息)、保留該檔、續下一個.
+5. 檢查之值即使用之值:core 函數對所收之 `fn` 判定並以同一值組路徑;不得改為只在迴圈開頭判定一次.
+6. 本套件不自寫路徑或檔名之判定(不以字串前綴、正則判斷),一律用 wsemi 之 `isFileName`、`isPathInside`.
+
+**why**:主鍵值原樣組入路徑,跳出 tag 資料夾之值使寫入與刪除落在資料夾外;Windows 上含 `:` 之值寫成他檔之資料流而照列成功;其餘 Windows 不允許之字元使寫檔以系統錯誤失敗.
+
+**站點全集**(盤點指令:Grep `getFpTag\(|\$\{fdTag\}/` 於 `src/`)
+- `getFpTag` 呼叫 5 站:`addTagCore`、`checkTagCore`、`releaseTagCore` 3,刪除與新增階段之事前判定 2
+- `${fdTag}/` 組路徑僅 `getFpTag` 內 1 處
+
+**判準**:`test/unit-tagName.test.mjs` 全綠;植入「拿掉 `isFileName` 或 `isPathInside`／平台判斷反轉或固定／任一 core 改回直接組路徑／拿掉任一事前判定／事前判定改用呼叫前之 `id`／不分是否啟用防抖皆檢查／訊息帶主鍵值」皆須轉紅.
+
+**測試對照**:`test/unit-tagName.test.mjs`——注入平台(暫換 `process.platform`)之表列(各平台不合、僅 Windows 不合、合法含數字)× 刪除與新增、NTFS 資料流寫法之既有檔不刪、未啟用防抖與變更不檢查、使用端函數改主鍵、主鍵值第 n 次讀取起改指資料夾外、補掃之列舉追加不合名稱、磁碟機相對路徑之 tag 資料夾(只有 `isPathInside` 抓得到);`test/unit-releaseTag.test.mjs`——刪除失敗之固定訊息與 `code`.

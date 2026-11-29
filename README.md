@@ -119,6 +119,28 @@ ev.on('change', (msg) => {
 
 ## Breaking changes
 
+### Task records that cannot be used or saved are now reported
+Applies to the release after 1.0.79. Requires `wsemi` 1.9.86 or later.
+
+- **Before**: when a record folder (`fdTaskCpActualSrc` or `fdTaskCpSrc`) could not be used, or its record file could not be read or written, the round continued and the items were reported as successful although their state was not saved. A record file whose content was not a JSON object was treated as having no record.
+- **Now**: when a record folder cannot be created or used as a folder, the promise returned by `WDataScheduler` rejects with `invalid fdTaskCpActualSrc: can not be created or used as a folder` or `invalid fdTaskCpSrc: can not be created or used as a folder` (`code` is set for system errors), and nothing is detected. When a record cannot be read, parsed or written later, the item fails (`failed to update task state` in the round result; the `error` event carries `failed to read task record`, `invalid task record: must be a JSON object` or `failed to write task record`). During the debounce retake such a failure records an `error` event `proc-coreRetake`, and the tag and its trigger record are kept for the next round.
+- **Migration**: make sure both record paths are usable folders. Repair a broken `fpHash.json` in them, or delete it to start with empty records. Handle the rejection of `WDataScheduler`.
+
+### Key values are checked before they are used as delete tag file names
+Applies to the release after 1.0.79.
+
+Only with `timeToleranceRemove > 0`, where the key value of an item names its tag file in `fdTagRemove`.
+
+- **Before**: the key value was put into the file path without a check, so depending on the value the tag operation failed with a file system error, or did not act on a tag file of that item while the item was reported as successful.
+- **Now**: the key value must be a single file name (`isFileName` of `wsemi`, according to the running platform): no `/` or `\`, not `.` or `..`, and on Windows also no `:` `<` `>` `"` `|` `?` `*` or control characters; the resulting path must stay inside `fdTagRemove`. Otherwise `funAdd` / `funRemove` are still called, but the item fails (`failed to update task state`; the `error` event carries `invalid key value for tag file`), its task records are not updated and no tag file is read, written or deleted. The other items are processed. The retake reports a tag file with such a name in every round and keeps it. `funModify` and rounds without `timeToleranceRemove` are not affected.
+- **Migration**: return key values that are valid file names (for example, encode them in `funGetNew` and `funGetCurrent`; changing a key value makes the item appear as removed and added again). Remove by hand any file left in `fdTagRemove` for such a key by earlier versions.
+
+### A failed tag file deletion reports a fixed message
+Applies to the release after 1.0.79.
+
+- **Before**: when a tag file could not be deleted, the `msg` of the `error` event was the file system error message.
+- **Now**: it is `failed to delete tag file`; the system error code is set as `code` of the error printed to the console (with `useShowLog`).
+
 ### Credentials are masked in error messages and console output
 Applies to the release after 1.0.78.
 

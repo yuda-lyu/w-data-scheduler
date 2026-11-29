@@ -27,6 +27,9 @@ import fsDeleteFile from 'wsemi/src/fsDeleteFile.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
 import fsTaskCp from 'wsemi/src/fsTaskCp.mjs'
 import fsTreeFolder from 'wsemi/src/fsTreeFolder.mjs'
+import isFileName from 'wsemi/src/isFileName.mjs'
+import isPathInside from 'wsemi/src/isPathInside.mjs'
+import chkFsResult from 'wsemi/src/chkFsResult.mjs'
 import ot from 'dayjs'
 
 
@@ -34,6 +37,10 @@ import ot from 'dayjs'
  * 基於檔案之數據變更驅動任務建構器
  *
  * 每輪依序取得最新數據與既有數據、比對差異，再逐項呼叫funRemove、funAdd、funModify。逐項處理中任一項失敗（函數同步拋錯、回傳之Promise被reject，或函數成功而其後任務狀態更新失敗）不中止本輪：其餘項照常處理，該項記錄error事件並列入本輪結果之failed，逐項處理結束後另發出1筆warn事件fail-items-stage-main。失敗項之任務狀態不更新，只要funGetCurrent未將其視為已完成，下輪仍比對出差異而重試，故funRemove、funAdd、funModify須可重複執行。取清單與比對階段（funAfterStart、funGetNew、funGetCurrent、比對）之錯誤則取消本輪，不進入逐項處理
+ *
+ * 任務狀態紀錄(fdTaskCpActualSrc、fdTaskCpSrc)以wsemi之fsTaskCp讀寫：資料夾無法建立或使用者(如該位置已是檔案)，本函數回傳之Promise於建構時即reject(Error訊息為'invalid fdTaskCpActualSrc: can not be created or used as a folder'或'invalid fdTaskCpSrc: can not be created or used as a folder'，系統錯誤碼設於code，不帶路徑)，不進行偵測；其後紀錄讀取、解析或寫入失敗者，逐項處理階段該項記為失敗，刪除防抖之補掃階段記錄該tag之error事件
+ *
+ * 啟用刪除防抖(timeToleranceRemove>0)時主鍵值用作刪除tag之檔名，須通過wsemi之isFileName(依執行平台之規則：不含'/'與反斜線、不為'.'與'..'；Windows另不含冒號、< > " | ? *與控制字元)且組得之路徑位於fdTagRemove內。不合者：新增與刪除階段仍呼叫funAdd或funRemove，但不更新任務狀態、不讀寫刪任何tag檔，該項列入failed(msg為'failed to update task state'，該項error事件之msg為固定詞彙'invalid key value for tag file'，不帶主鍵值)，其餘項照常處理；補掃遇不合之tag檔名記錄error事件並保留該檔。未啟用刪除防抖時不檢查主鍵值
  *
  * 本輪結果物件之格式為{ success: { add, modify, remove }, failed, msgCancel }：success之各陣列為處理成功之主鍵值；failed為失敗項陣列，各項為{ id, mode, event, msg }，id為主鍵值，mode為'add'、'modify'或'remove'，event為該階段之事件名，msg為固定詞彙（'funAdd failed'、'funModify failed'、'funRemove failed'或'failed to update task state'），原錯誤訊息只記於該項之error事件；msgCancel為本輪未進入逐項處理時之取消訊息（階段層級錯誤、'no data'、'no difference'等），否則為空字串。判定某項是否完成應以success為準，未列於success者一律視為未完成。funBeforeEnd與end事件之監聽函數各收到一份獨立之結果物件
  *
@@ -55,7 +62,7 @@ import ot from 'dayjs'
  * @param {Function} [opt.funRemove=null] 輸入當有資料需刪除時，需要連動處理之函數，接收該筆既有資料，可為async函數，須可重複執行；拋錯或reject時僅該筆失敗，其餘照常處理；未給予時各筆視為成功，預設null
  * @param {Function} [opt.funAfterStart=null] 輸入偵測程序剛開始啟動時，需要處理之函數，預設null
  * @param {Function} [opt.funBeforeEnd=null] 輸入偵測程序要結束前，需要處理之函數，不論前面各階段有無錯誤皆會呼叫，接收本輪結果物件{ success, failed, msgCancel }（格式見上方說明），可為async函數，預設null
- * @param {Number} [opt.timeToleranceRemove=0] 輸入刪除任務之防抖時長，單位ms，預設0，代表不使用；使用時各刪除tag檔(位於fdTagRemove第1層，檔名為主鍵值)逐一檢查，單一tag失敗(內容不可解析、時間缺漏或無效、讀取或刪除失敗)記錄error事件(eventNameProcCoreRetake，欄位含主鍵、from: 'debounce'與msg，時間缺漏或無效之msg為固定詞彙'invalid time in tag file')後續處理其他tag，失敗之tag檔保留原狀(不刪除、不改寫)，每輪重新回報，須由使用者修正或移除該檔；tag檔內容為{ time, hash }，time須為YYYY-MM-DDTHH:mm:ss加Z或±HH:mm之字串。待刪之項目再次出現而funAdd成功時，直接刪除其tag檔(不讀取內容)而取消待刪
+ * @param {Number} [opt.timeToleranceRemove=0] 輸入刪除任務之防抖時長，單位ms，預設0，代表不使用；使用時各刪除tag檔(位於fdTagRemove第1層，檔名為主鍵值)逐一檢查，單一tag失敗(檔名不合主鍵值規則、內容不可解析、時間缺漏或無效、讀取或刪除失敗、任務狀態紀錄讀寫失敗)記錄error事件(eventNameProcCoreRetake，欄位含主鍵、from: 'debounce'與msg，時間缺漏或無效之msg為固定詞彙'invalid time in tag file'、tag檔刪除失敗者為'failed to delete tag file')後續處理其他tag，失敗之tag檔保留原狀(不刪除、不改寫)且不移除其觸發任務，每輪重新回報，須由使用者修正或移除該檔；tag檔內容為{ time, hash }，time須為YYYY-MM-DDTHH:mm:ss加Z或±HH:mm之字串。待刪之項目再次出現而funAdd成功時，直接刪除其tag檔(不讀取內容)而取消待刪
  * @param {String} [opt.eventNameProcCallfunGetNew='proc-callfun-getNew'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-callfun-getNew'
  * @param {String} [opt.eventNameProcCallfunGetCurrent='proc-callfun-getCurrent'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-callfun-getCurrent'
  * @param {String} [opt.eventNameProcCompare='proc-compare'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-compare'
@@ -254,6 +261,24 @@ let WDataScheduler = async(opt = {}) => {
         fsCreateFolder(fdTagRemove)
     }
 
+    //genTaskCp, 建立任務狀態紀錄(因不使用偵測端, 故設定fdTar=fdSrc); 紀錄資料夾無法建立或使用時(fsTaskCp拋錯)於建構時即拋固定訊息(不帶路徑, 系統錯誤碼設於code), 否則各項紀錄之讀寫皆失敗
+    let genTaskCp = (fd, name) => {
+        try {
+            return fsTaskCp(fd, fd)
+        }
+        catch (err) {
+            let e = new Error(`invalid ${name}: can not be created or used as a folder`)
+            if (err.code !== undefined) {
+                e.code = err.code
+            }
+            throw e
+        }
+    }
+
+    //otkActual, otk
+    let otkActual = genTaskCp(fdTaskCpActualSrc, 'fdTaskCpActualSrc')
+    let otk = genTaskCp(fdTaskCpSrc, 'fdTaskCpSrc')
+
     //eventNameProcCallfunGetNew
     let eventNameProcCallfunGetNew = get(opt, 'eventNameProcCallfunGetNew')
     if (!isestr(eventNameProcCallfunGetNew)) {
@@ -426,6 +451,28 @@ let WDataScheduler = async(opt = {}) => {
         }
     }
 
+    //msgInvalidTagName, 主鍵值不可作為刪除tag檔名時之固定訊息(不帶主鍵值)
+    let msgInvalidTagName = 'invalid key value for tag file'
+
+    //getFpTag, 以主鍵值組tag檔路徑; 主鍵值須可作為單一檔名(wsemi isFileName, 依執行平台之規則)且組得之路徑嚴格位於tag資料夾內(wsemi isPathInside), 不合者拋固定訊息, 呼叫端不得對任何tag檔讀寫或刪除
+    let getFpTag = (fdTag, fn) => {
+
+        //check
+        if (!isFileName(fn)) {
+            throw new Error(msgInvalidTagName)
+        }
+
+        //fp
+        let fp = `${fdTag}/${fn}`
+
+        //check
+        if (!isPathInside(fdTag, fp)) {
+            throw new Error(msgInvalidTagName)
+        }
+
+        return fp
+    }
+
     //addTagCore
     let addTagCore = async (mode, fn, hash = '') => {
 
@@ -447,7 +494,7 @@ let WDataScheduler = async(opt = {}) => {
         }
 
         //fp, 增加/變更/刪除清單資料夾內之檔案路徑
-        let fp = `${fdTag}/${fn}`
+        let fp = getFpTag(fdTag, fn)
 
         // //check, 防抖要能刷新起算時間, 故要持續writeFileSync
         // if (fsIsFile(fp)) {
@@ -517,7 +564,7 @@ let WDataScheduler = async(opt = {}) => {
         }
 
         //fp, 增加/變更/刪除清單資料夾內之檔案路徑
-        let fp = `${fdTag}/${fn}`
+        let fp = getFpTag(fdTag, fn)
 
         //check, 預期要有檔案, 若無檔案無法讀取內容
         if (!fsIsFile(fp)) {
@@ -619,7 +666,7 @@ let WDataScheduler = async(opt = {}) => {
         }
 
         //fp, 增加/變更/刪除清單資料夾內之檔案路徑
-        let fp = `${fdTag}/${fn}`
+        let fp = getFpTag(fdTag, fn)
 
         //check, 若有檔案才刪除
         if (!fsIsFile(fp)) {
@@ -629,10 +676,8 @@ let WDataScheduler = async(opt = {}) => {
         //fsDeleteFile, 釋放即取消待刪, 不讀取tag內容(內容無法判讀之tag亦直接刪除)
         let r = fsDeleteFile(fp)
 
-        //check
-        if (r.error) {
-            throw new Error(r.error)
-        }
+        //check, 刪除失敗拋固定訊息(系統錯誤碼設於code)
+        chkFsResult(r, 'failed to delete tag file')
 
     }
 
@@ -740,9 +785,6 @@ let WDataScheduler = async(opt = {}) => {
 
         srLogInfo({ event: 'start', timeRunStart: ts.format('YYYY-MM-DDTHH:mm:ssZ'), msg: 'running...' })
 
-        //fsTaskCp
-        let otkActual = fsTaskCp(fdTaskCpActualSrc, fdTaskCpActualSrc) //因不使用偵測端, 故設定fdTar=fdSrc
-
         //otkActualSrc
         otkActualSrc = otkActual.buildSrc()
         // otkActualSrc.on('set', (msg) => {
@@ -751,9 +793,6 @@ let WDataScheduler = async(opt = {}) => {
         // otkActualSrc.on('remove', (msg) => {
         //     // console.log(`src send task...`, msg)
         // })
-
-        //fsTaskCp
-        let otk = fsTaskCp(fdTaskCpSrc, fdTaskCpSrc) //因不使用偵測端, 故設定fdTar=fdSrc
 
         //otkSrc
         otkSrc = otk.buildSrc()
@@ -1001,6 +1040,11 @@ let WDataScheduler = async(opt = {}) => {
 
                 try {
 
+                    //check, 啟用刪除防抖時主鍵值須可作為刪除tag檔名, 不合者拋錯而該項不更新任務狀態
+                    if (timeToleranceRemove > 0) {
+                        getFpTag(fdTagRemove, v[keyId])
+                    }
+
                     //otkActualSrc.remove
                     otkActualSrc.remove(v[keyId])
 
@@ -1069,6 +1113,11 @@ let WDataScheduler = async(opt = {}) => {
                 }
 
                 try {
+
+                    //check, 啟用刪除防抖時主鍵值須可作為刪除tag檔名, 不合者拋錯而該項不更新任務狀態
+                    if (timeToleranceRemove > 0) {
+                        getFpTag(fdTagRemove, v[keyId])
+                    }
 
                     //hash
                     let hash = str2b64(JSON.stringify(v))
@@ -1263,19 +1312,28 @@ let WDataScheduler = async(opt = {}) => {
                 //b
                 let b1 = r.b //刪除任務之時間已超過容許值門檻
                 let b2 = !isestr(otkActualSrc.get(v.name)) //v.name對應v[keyId], 執行偵測完整任務內已不存在v[keyId]
-                let b3 = isestr(otkSrc.get(v.name)) //v.name對應v[keyId], 執行偵測觸發任務內仍存在v[keyId]
+                let hashSrc = otkSrc.get(v.name)
+                let b3 = isestr(hashSrc) //v.name對應v[keyId], 執行偵測觸發任務內仍存在v[keyId]
                 let b = b1 && b2 && b3 //因可能有非預期中斷與重啟問題, 故須同時檢測
                 // console.log('b1', b1, 'b2', b2, 'b3', b3, 'b', b)
 
                 //check
                 if (b) {
-                    //已滿足刪除任務所有條件, 呼叫releaseTagRemove清除[刪除tag], 與呼叫otkSrc.remove
-
-                    await releaseTagRemove(v.name) //v.name對應v[keyId]
-
-                    srLogInfo({ event: eventNameProcRetakeRemove, [keyId]: v.name, from: 'debounce', msg: 'release-tag' })
+                    //已滿足刪除任務所有條件, 呼叫otkSrc.remove, 與呼叫releaseTagRemove清除[刪除tag]
+                    //先移除觸發任務後刪除tag: 移除紀錄失敗時tag原樣保留而下輪重試
 
                     otkSrc.remove(v.name) //v.name對應v[keyId]
+
+                    try {
+                        await releaseTagRemove(v.name) //v.name對應v[keyId]
+                    }
+                    catch (err) {
+                        //刪除tag失敗時還原觸發任務, 使下輪仍符合條件而重試; 還原亦失敗時由其拋出之錯誤交逐tag之catch記錄
+                        otkSrc.set(v.name, hashSrc)
+                        throw err
+                    }
+
+                    srLogInfo({ event: eventNameProcRetakeRemove, [keyId]: v.name, from: 'debounce', msg: 'release-tag' })
 
                     srLogInfo({ event: eventNameProcRetakeRemove, [keyId]: v.name, from: 'debounce', msg: 'done' })
 
