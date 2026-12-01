@@ -1,9 +1,9 @@
 {
   "name": "w-data-scheduler",
-  "version": "1.0.84",
+  "version": "1.0.85",
   "main": "dist/w-data-scheduler.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.91"
+    "wsemi": "^1.9.92"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.33"
