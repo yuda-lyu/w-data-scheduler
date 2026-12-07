@@ -1,12 +1,13 @@
 {
   "name": "w-data-scheduler",
-  "version": "1.0.91",
+  "version": "1.0.92",
+  "description": "比對新舊數據,依新增、修改、刪除驅動任務之工具",
   "main": "dist/w-data-scheduler.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.106"
+    "wsemi": "^1.9.107"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.36"
+    "w-package-tools": "^1.1.37"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
@@ -22,7 +23,10 @@
     "builder",
     "download",
     "data",
-    "nodejs"
+    "nodejs",
+    "diff",
+    "變更偵測",
+    "任務驅動"
   ],
   "author": "yuda-lyu(semisphere)",
   "license": "MIT"

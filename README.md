@@ -8,8 +8,25 @@ A scheduler for data.
 [![npm download](https://img.shields.io/npm/dm/w-data-scheduler.svg)](https://npmjs.org/package/w-data-scheduler) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-data-scheduler.svg)](https://www.jsdelivr.com/package/npm/w-data-scheduler)
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-data-scheduler/global.html).
+## 定位
+比對新舊數據,依新增、修改、刪除驅動任務之工具
+
+## 何時用 / 不適用
+- 適用:由外部定時觸發,取得來源清單與本端清單後逐項呼叫 `funAdd`、`funModify`、`funRemove`
+- 適用:單一項目失敗不可中斷整輪,結束事件須回報成功與失敗之項目
+- 不適用:定時觸發本身(每呼叫一次只執行一輪),請由外部排程提供
+- 不適用:刪除須延後確認者(`funRemove` 於偵測到缺漏之當輪即呼叫;`timeToleranceRemove` 只延後移除觸發任務紀錄)
+- 不適用:來源全部清空時要逐項刪除者(`funGetNew` 回傳空陣列時整輪取消)
+- 不適用:資料之單向同步請用 w-data-syncer;分階段抓取與去重請用 w-data-pipeline;任務狀態紀錄與告警請用 w-sysstate
+
+## API 一覽
+<!-- wpt:api:start -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WDataScheduler | [opt], [opt.keyId], [opt.fdTagRemove], [opt.fdTaskCpActualSrc], [opt.fdTaskCpSrc], [opt.srLog], [opt.useShowLog], [opt.funGetNew], [opt.funGetCurrent], [opt.funAdd], [opt.funModify], [opt.funRemove], [opt.funAfterStart], [opt.funBeforeEnd], [opt.timeToleranceRemove], [opt.eventNameProcCallfunGetNew], [opt.eventNameProcCallfunGetCurrent], [opt.eventNameProcCompare], [opt.eventNameProcAddCallfunAdd], [opt.eventNameProcDiffCallfunModify], [opt.eventNameProcRemoveCallfunRemove], [opt.eventNameProcCallfunAfterStart], [opt.eventNameProcCallfunBeforeEnd], [opt.eventNameProcCoreDetect], [opt.eventNameProcRetakeRemove], [opt.eventNameProcCoreRetake] | 基於檔案之數據變更驅動任務建構器 |
+
+<!-- wpt:api:end -->
 
 ## Installation
 
@@ -117,6 +134,32 @@ ev.on('change', (msg) => {
 // change { event: 'end', msg: 'done' }
 ```
 
+## 用法
+來源比本端多一筆時,只呼叫一次 `funAdd`(任務狀態資料夾預設建於工作路徑下):
+
+```alias
+import WDataScheduler from 'w-data-scheduler'
+
+let added = []
+let ev = await WDataScheduler({
+    funGetNew: async () => [{ id: 'a', hash: '1' }, { id: 'b', hash: '2' }], //來源端目前之清單
+    funGetCurrent: async () => [{ id: 'a', hash: '1' }], //本端已有之清單, 首次執行須回傳 []
+    funAdd: async (v) => {
+        added.push(v.id)
+    },
+    funModify: async (v) => {},
+    funRemove: async (v) => {},
+})
+
+//每呼叫一次執行一輪, 結束時發出 end 事件
+ev.on('end', (r) => {
+    console.log(r.success)
+    // => { add: [ 'b' ], modify: [], remove: [] }
+    console.log(added, r.failed)
+    // => [ 'b' ] []
+})
+```
+
 ## Breaking changes
 
 ### Task records that cannot be used or saved are now reported
@@ -202,3 +245,6 @@ The value returned by `funGetNew` and `funGetCurrent` (after `await`) must be an
 - **Before**: a non-array value (`undefined`, `null`, a string, a number, an object) was not rejected. It was either treated like an empty array, or (for `funGetNew`) canceled as `no data`, as if the data had been emptied unexpectedly. With the `ltdtDiffByKey` of the next `wsemi` release, which returns an empty result for non-array input, a non-array `funGetCurrent` would even make a round silently synchronize nothing.
 - **Now**: the round is canceled. An error event is recorded at the stage of the offending function (event `proc-callfun-getNew` or `proc-callfun-getCurrent` by default) with the message `funGetNew must return an array` or `funGetCurrent must return an array` (the returned value is not included in the message). The comparison does not run and `funAdd`, `funModify` and `funRemove` are not called.
 - **Migration**: when there is no existing data (the first run), `funGetCurrent` must return `[]` instead of `undefined` or `null`; `[]` is still valid and all data of `funGetNew` are added as before. An empty array returned by `funGetNew` keeps its previous behavior (the round is canceled as "no data").
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-data-scheduler/global.html).
