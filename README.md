@@ -162,6 +162,15 @@ ev.on('end', (r) => {
 
 ## Breaking changes
 
+### All listeners are called, and rejections of `async` listeners are caught
+Applies to the release after 1.0.94. Requires `wsemi` 1.9.110 or later.
+
+- **Before**: when a `change` or `end` listener threw synchronously, the listeners registered after it were not called for that emission. A rejected promise returned by a listener (for example an `async` listener) was not caught, and an unhandled one ends a Node.js process by default.
+- **Now**: a listener that throws no longer keeps the others from being called, and rejected native promises returned by listeners are caught. Each thrown or rejected value is reported on its own, in the way described in *Errors thrown by event listeners no longer affect the round* (the `error` event, or `srLog.error` `listener-error` and the console); a rejection is reported after the emission. If an `error` listener itself throws or rejects, the original error and its own error are both recorded, for each `error` listener that fails (when its own value is `undefined`, only the original error is recorded). Nothing changes while no listener fails.
+- **Migration**: do not rely on a throwing listener to keep later listeners from running, or on `process.on('unhandledRejection')` to see the errors of your listeners; listen to the `error` event of the returned object instead.
+- The behavior comes from `wsemi`: importing `src/WDataScheduler.mjs` of 1.0.79 to 1.0.94 with `wsemi` 1.9.110 or later behaves the same.
+- It applies while the `emit` method of the returned object is not replaced. With a replaced `emit`, a listener that throws again keeps the later ones from being called, and rejections are not caught.
+
 ### Task records that cannot be used or saved are now reported
 Applies to the release after 1.0.79. Requires `wsemi` 1.9.86 or later.
 
@@ -202,8 +211,8 @@ Applies to the release after 1.0.78.
 Applies to the release after 1.0.78.
 
 - **Before**: a listener of the returned object that threw synchronously could cancel the stage in progress (a `change` listener), or surface as an unhandled rejection that ends a Node.js process by default (for example an `end` listener).
-- **Now**: `change` and `end` are dispatched with `evEmit` of `wsemi`. The error is caught and the round continues. If you listen to the `error` event of the returned object, it receives `{ fun: 'listener', name, msg, args }` (`msg` is the thrown value as it is, not masked). Otherwise `srLog.error` receives `{ event: 'listener-error', name, msg }` (`msg` masked; `name` is `change` or `end`), and with `useShowLog` the console prints `change listener failed` or `end listener failed` with the masked error. If the `error` listener itself throws, both errors are recorded (the second with `name: 'error'`). As with any `EventEmitter`, listeners registered after the throwing one are not called for that emission.
-- **Not caught**: rejections of `async` listeners. Handle errors inside your `async` listener; an unhandled one ends a Node.js process by default.
+- **Now**: `change` and `end` are dispatched with `evEmit` of `wsemi`. The error is caught and the round continues. If you listen to the `error` event of the returned object, it receives `{ fun: 'listener', name, msg, args }` (`msg` is the thrown value as it is, not masked). Otherwise `srLog.error` receives `{ event: 'listener-error', name, msg }` (`msg` masked; `name` is `change` or `end`), and with `useShowLog` the console prints `change listener failed` or `end listener failed` with the masked error. If the `error` listener itself throws, both errors are recorded (the second with `name: 'error'`). Up to 1.0.94, as with any `EventEmitter`, listeners registered after the throwing one are not called for that emission.
+- **Not caught** (up to 1.0.94): rejections of `async` listeners. Handle errors inside your `async` listener; an unhandled one ends a Node.js process by default. Later releases changed both points, and so does importing `src/WDataScheduler.mjs` with `wsemi` 1.9.110 or later, see *All listeners are called, and rejections of `async` listeners are caught*.
 - **Migration**: do not use a throwing listener to stop a round.
 
 ### A broken delete tag no longer stops the debounce retake

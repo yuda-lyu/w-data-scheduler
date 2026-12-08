@@ -13,7 +13,7 @@
 | R-04 | 刪除 tag 之處置:補掃單一 tag 失敗(含時間缺漏或無效)不中止其餘、保留並記 error 事件;新增路徑釋放 tag 不讀取內容直接刪除 | 已做 |
 | R-05 | 對外之錯誤訊息與 console 之錯誤值一律以 wsemi 遮罩函數遮憑證 | 已做 |
 | R-06 | 使用端紀錄函數(`srLog.info`／`warn`／`error`)失效(同步拋錯、reject)一律接住,不影響偵測流程 | 已做 |
-| R-07 | 事件派發(`change`、`end`)以 wsemi `evEmit` 隔離監聽函數之同步拋錯,不影響偵測流程 | 已做 |
+| R-07 | 事件派發(`change`、`end`)以 wsemi `evEmit` 逐一呼叫並隔離監聽函數之同步拋錯與 reject,不影響偵測流程 | 已做 |
 | R-08 | 任務狀態紀錄之失敗回報:紀錄資料夾不可用於建構時拒絕;紀錄讀寫失敗使該項列 `failed`／該 tag 記 error | 已做 |
 | R-09 | 以主鍵值組刪除 tag 檔名前以 wsemi `isFileName`＋`isPathInside` 判定,不合者不寫不刪 tag 檔、該項列 `failed` | 已做 |
 
@@ -146,19 +146,21 @@
 
 **規則**
 1. 使用端事件一律經 `emitEv(name, msg)`(wsemi `evEmit`,`tag: 'w-data-scheduler'`、`funLog: reportListenerError`)派發;`src/` 內不直接呼叫 `ev.emit`.
-2. 監聽函數同步拋錯不中止流程、不使行程結束;同一次派發排於其後之監聽函數不被呼叫(EventEmitter 語意).
-3. 使用端監聽回傳物件之 `error` 事件者,由 `evEmit` 交其 `{ fun: 'listener', name, msg, args }`(`msg` 為原值,屬程式化通道);否則 `logListenerError` 記 `srLog.error({ event: 'listener-error', name, msg })`(未提供 `error` 函數者略過),`useShowLog` 時 console 輸出 `<name> listener failed` 與錯誤;`error` 監聽函數本身拋錯時兩者各記(後者 `name: 'error'`).
+2. 監聽函數同步拋錯不中止流程、不使行程結束,其餘監聽函數照常呼叫(wsemi 1.9.110 起逐一派發);每個拋出值各通報一次.不給 `funSettle`(通知型事件).
+3. 使用端監聽回傳物件之 `error` 事件者,由 `evEmit` 交其 `{ fun: 'listener', name, msg, args }`(`msg` 為原值,屬程式化通道);否則 `logListenerError` 記 `srLog.error({ event: 'listener-error', name, msg })`(未提供 `error` 函數者略過),`useShowLog` 時 console 輸出 `<name> listener failed` 與錯誤;`error` 監聽函數本身拋錯或 reject 時,每個失敗之 `error` 監聽函數使原錯誤與其錯誤各記一筆(後者 `name: 'error'`;其值為 `undefined` 者只記原錯誤).末句為現況描述而非目標:不只一個失敗時原錯誤重複記錄、`undefined` 值不記,皆列 `state.md` 之已知缺口.
 4. 紀錄只經 `callSrLog` 與 console(console 拋錯不外拋),**不得**再派發 `change`(拋錯之監聽函數會遞迴).
-5. `async` 監聽函數之 reject 不攔截,由監聽函數自行處理;README 與 JSDoc 須載明.
+5. 監聽函數回傳之原生 Promise 被 reject(如 `async` 監聽函數)由 `evEmit` 攔截,依 3 通報(通報於派發之後),不成未處理之 rejection;本套件不自行掛接.README 與 JSDoc 須載明.
+6. 依賴之下限為 `wsemi` 1.9.110(2、5 之行為由其提供);打包檔 `dist/` 內嵌打包當時之 wsemi,行為隨發布時重建而定.
+7. 2、5 之前提為回傳物件之 `emit` 未被使用端改寫;改寫者 `evEmit` 整次呼叫其 `emit`(拋錯者之後者不被呼叫、reject 不攔截).README 與 JSDoc 須載明.
 
-**why**:監聽函數於階段層級事件拋錯會取消該階段,於 `end` 或錯誤處理內拋錯成為未處理之 rejection 使行程結束(實測).
+**why**:監聽函數於階段層級事件拋錯會取消該階段,於 `end` 或錯誤處理內拋錯成為未處理之 rejection 使行程結束(實測).2、5 於 2026-12-09 隨 wsemi `evEmit` 改為逐一派發而改(原為:拋錯者之後者不被呼叫、reject 不攔截).
 
 **站點全集**(盤點指令:Grep `ev\.emit|emitEv\(` 於 `src/`)
 - `emitEv` 呼叫 7 站:`srLogInfo`／`srLogWarn`／`srLogError` 各 2(有無使用端函數)、`end` 1;`ev.emit` 0 站
 
 **判準**:`test/unit-listenerFail.test.mjs` 全綠;植入「任一派發站改回 `ev.emit`／不給 `funLog`／忽略 `useShowLog`／console 無保護／再派發 change／漏記 `error` 監聽函數之錯誤／不查 `srLog.error` 是否為函數／不紀錄」皆須轉紅(遞迴類變異用有界版,無界版使行程耗盡資源).
 
-**測試對照**:`test/unit-listenerFail.test.mjs`——`change` 監聽函數於全部／info／warn／error 事件拋錯 × 有無 `srLog`、`end` 監聽函數、拋字串、`error` 監聽函數(接收、本身拋錯)、`useShowLog: false`、紀錄通道同時失效、`async` 監聽函數(自行處理／未處理).
+**測試對照**:`test/unit-listenerFail.test.mjs`——`change` 監聽函數於全部／info／warn／error 事件拋錯 × 有無 `srLog`、`end` 監聽函數、拋字串、`error` 監聽函數(接收、本身拋錯、`async` 者 reject)、`useShowLog: false`、紀錄通道同時失效、`async` 監聽函數(自行處理／未處理而由紀錄或 `error` 事件通報)、同步拋錯與 reject 並存而其後者照常收到(`change`、`end`).
 
 ## R-08 任務狀態紀錄之失敗回報
 

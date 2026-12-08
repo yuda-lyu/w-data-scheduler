@@ -1,10 +1,10 @@
 {
   "name": "w-data-scheduler",
-  "version": "1.0.94",
+  "version": "1.0.95",
   "description": "比對新舊數據,依新增、修改、刪除驅動任務之工具",
   "main": "dist/w-data-scheduler.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.109"
+    "wsemi": "^1.9.110"
   },
   "devDependencies": {
     "w-package-tools": "^1.1.40"

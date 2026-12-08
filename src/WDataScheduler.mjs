@@ -46,7 +46,7 @@ import ot from 'dayjs'
  *
  * error事件(change事件與srLog.error)之msg為原錯誤訊息，其中之憑證（網址之帳密、password與token等鍵值對、Bearer）以wsemi之maskDiagText遮為***（超過20000字元者截斷）；useShowLog輸出至console之錯誤值以maskDiagErr遮罩，不含憑證且內容可檢查者原物件輸出，否則輸出同類別之遮罩副本
  *
- * change與end事件以wsemi之evEmit派發：監聽函數同步拋錯不中止偵測流程亦不使行程結束；同一次派發中排於拋錯者之後之監聽函數不再被呼叫(EventEmitter語意)。有監聽回傳物件之error事件者，由其收到{ fun: 'listener', name, msg, args }(msg為拋出之原值，args為該次派發之參數)；否則於srLog.error紀錄{ event: 'listener-error', name, msg }(msg遮憑證)，useShowLog時console輸出'change listener failed'或'end listener failed'與遮罩後之錯誤；error監聽函數本身亦拋錯時兩個錯誤各紀錄1筆(後者name為'error')。async監聽函數之reject不攔截，須由監聽函數自行處理(未處理者Node預設結束行程)
+ * change與end事件以wsemi(1.9.110以上)之evEmit逐一派發：監聽函數同步拋錯，或其回傳之原生Promise被reject(如async監聽函數)，皆不中止偵測流程亦不使行程結束，其餘監聽函數照常呼叫，每個拋出值各通報1次(reject者於派發之後通報)；使用端改寫回傳物件之emit者除外(拋錯者之後者不被呼叫，reject不攔截)。有監聽回傳物件之error事件者，由其收到{ fun: 'listener', name, msg, args }(msg為拋出之原值，args為該次派發之參數)；否則於srLog.error紀錄{ event: 'listener-error', name, msg }(msg遮憑證)，useShowLog時console輸出'change listener failed'或'end listener failed'與遮罩後之錯誤；error監聽函數本身亦拋錯或reject時，每個失敗之error監聽函數使原錯誤與其錯誤各紀錄1筆(後者name為'error'；其拋出或reject之值為undefined者只紀錄原錯誤)
  *
  * @param {Object} [opt={}] 輸入設定物件，預設{}
  * @param {String} [opt.keyId='keyId'] 輸入各筆數據之主鍵字串，預設'keyId'
@@ -74,7 +74,7 @@ import ot from 'dayjs'
  * @param {String} [opt.eventNameProcCoreDetect='proc-coreDetect'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-coreDetect'
  * @param {String} [opt.eventNameProcRetakeRemove='proc-retake-remove'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-retake-remove'
  * @param {String} [opt.eventNameProcCoreRetake='proc-coreRetake'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-coreRetake'
- * @returns {Object} 回傳事件物件，可呼叫函數on監聽change與end事件，end事件之監聽函數接收本輪結果物件（同funBeforeEnd所接收者之內容）；另可監聽error事件接收change與end監聽函數同步拋出之錯誤(見上方說明)
+ * @returns {Object} 回傳事件物件，可呼叫函數on監聽change與end事件，end事件之監聽函數接收本輪結果物件（同funBeforeEnd所接收者之內容）；另可監聽error事件接收change與end監聽函數之錯誤(同步拋出或reject，見上方說明)
  * @example
  *
  * import w from 'wsemi'
@@ -395,7 +395,7 @@ let WDataScheduler = async(opt = {}) => {
         }
     }
 
-    //reportListenerError, evEmit之funLog: 監聽函數同步拋錯而未監聽error事件(detail.err), 或error監聽函數本身亦拋錯(另有detail.err2)
+    //reportListenerError, evEmit之funLog: 監聽函數同步拋錯或reject而未監聽error事件(detail.err), 或error監聽函數本身亦拋錯或reject(另有detail.err2)
     let reportListenerError = (label, safe, detail) => {
         logListenerError(get(detail, 'event'), get(detail, 'err'))
         let errOfError = get(detail, 'err2')
@@ -404,7 +404,7 @@ let WDataScheduler = async(opt = {}) => {
         }
     }
 
-    //emitEv, 派發事件予使用端監聽函數, 以evEmit隔離監聽函數之同步拋錯(不中止偵測流程亦不使行程結束): 有監聽error事件者由evEmit交其處理, 否則經reportListenerError紀錄; async監聽函數之reject不攔截
+    //emitEv, 派發事件予使用端監聽函數, 以evEmit逐一呼叫並隔離各監聽函數之同步拋錯與原生Promise之reject(不中止偵測流程亦不使行程結束): 有監聽error事件者由evEmit交其處理, 否則經reportListenerError紀錄; 通知型(不給funSettle), 某監聽函數拋錯不影響其後者
     let emitEv = (name, msg) => {
         evEmit(ev, name, [msg], { tag: 'w-data-scheduler', funLog: reportListenerError })
     }

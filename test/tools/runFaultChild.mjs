@@ -29,10 +29,10 @@ export let spawnFaultChild = (sc) => {
 }
 
 
-//runFaultChild, 執行情境並解析結果; 離開碼非0(行程被未處理之錯誤結束)即失敗
+//runFaultChild, 執行情境並解析結果, 另附子行程之stderr全文; 離開碼非0(行程被未處理之錯誤結束)即失敗
 export let runFaultChild = async (fdBase, tag, sc) => {
     let r = await spawnFaultChild({ fd: `${fdBase}/${tag}`, kind: 'ok', level: 'all', useShowLog: true, ...sc })
     assert.strict.equal(r.code, 0, `child exit code ${r.code}: ${r.err.split('\n').slice(0, 6).join(' | ')}`)
     assert.ok(r.out !== '', 'child must report its result')
-    return JSON.parse(r.out)
+    return { ...JSON.parse(r.out), stderr: r.err }
 }
