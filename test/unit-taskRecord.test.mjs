@@ -8,7 +8,7 @@ import { dirsOf, recordsOf, runRound } from './tools/runScheduler.mjs'
 
 //規格對應(R-08, 任務狀態紀錄之失敗回報):
 //  T1. 紀錄資料夾無法建立或使用(位置為檔案、其fpHash.json非檔案、路徑含NUL)時, WDataScheduler回傳之Promise即reject, 訊息固定'invalid <opt>: can not be created or used as a folder'(不帶路徑), 系統錯誤碼設於code; 不進行偵測
-//  T2. 其他建構錯誤之先後不變(invalid funGetNew、invalid funGetCurrent先於紀錄資料夾)
+//  T2. 其他建構錯誤之先後不變(必須之funGetNew、funGetCurrent無效時以V19格式'invalid opt.<名>: must be a function'先於紀錄資料夾回報)
 //  T3. 補掃之紀錄讀取失敗: error事件(proc-coreRetake), 該tag與觸發任務保留, 無release-tag與done; 恢復後下一輪釋放
 //  T4. 補掃移除觸發任務之寫入失敗: 同T3
 //  T5. 補掃刪除tag失敗: 觸發任務還原, tag保留, error事件msg固定'failed to delete tag file'; 恢復後下一輪釋放
@@ -104,11 +104,11 @@ describe('taskRecord', function() {
             assert.strict.deepEqual(s.calls, [])
         })
 
-        it(`${name}含NUL字元: 建構即reject固定訊息`, async function() {
+        it(`${name}含NUL字元: 選項檢測即reject(V19格式, 不帶路徑)`, async function() {
             let fd = newCase(`nul-${name}`)
             let s = optOf(fd, { [name]: `${fd}/a\u0000b` })
             let err = await reject(s.opt)
-            assert.strict.equal(err.message, msgOf(name))
+            assert.strict.equal(err.message, `invalid opt.${name}: must not contain a NUL character`)
             assert.strict.deepEqual(s.calls, [])
         })
 
@@ -119,9 +119,9 @@ describe('taskRecord', function() {
         fs.writeFileSync(`${fd}/busy`, 'x', 'utf8')
         let bad = { fdTaskCpActualSrc: `${fd}/busy`, fdTaskCpSrc: `${fd}/busy` }
         let e1 = await reject(optOf(fd, { ...bad, funGetNew: null }).opt)
-        assert.strict.equal(e1.message, 'invalid funGetNew')
+        assert.strict.equal(e1.message, 'invalid opt.funGetNew: must be a function')
         let e2 = await reject(optOf(fd, { ...bad, funGetCurrent: null }).opt)
-        assert.strict.equal(e2.message, 'invalid funGetCurrent')
+        assert.strict.equal(e2.message, 'invalid opt.funGetCurrent: must be a function')
     })
 
     let item = (id) => ({ id, hash: `h-${id}` })

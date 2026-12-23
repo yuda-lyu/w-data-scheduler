@@ -232,8 +232,8 @@ describe('tagName', function() {
             //僅Windows不合者: 通過名稱檢查, 其後之結果由檔案系統決定(Windows主機寫檔失敗者為系統錯誤訊息)
             assert.ok(errs.filter((v) => badWin.includes(v[0])).every((v) => v[1] !== msgName))
             if (hostIsWin) {
-                //Windows主機上':'寫成資料流而成功, 其餘寫檔失敗
-                assert.strict.deepEqual(r.endArg.success.remove.filter((k) => badWin.includes(k)), ['a:b'])
+                //Windows主機上其餘寫檔失敗; ':'原以就地寫檔寫成資料流而成功, tag改為原子寫入(暫存檔再取代)後資料流不能作為取代目標, 亦失敗(失敗項不更新任務狀態)
+                assert.strict.deepEqual(r.endArg.success.remove.filter((k) => badWin.includes(k)), [])
             }
             else {
                 assert.strict.deepEqual(r.endArg.success.remove.filter((k) => badWin.includes(k)), badWin)

@@ -3,12 +3,12 @@ import get from 'lodash-es/get.js'
 import size from 'lodash-es/size.js'
 import iseobj from 'wsemi/src/iseobj.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
-import isp0int from 'wsemi/src/isp0int.mjs'
 import isarr from 'wsemi/src/isarr.mjs'
 import isbol from 'wsemi/src/isbol.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import ispm from 'wsemi/src/ispm.mjs'
-import cdbl from 'wsemi/src/cdbl.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
+import genErr from 'wsemi/src/genErr.mjs'
 import str2b64 from 'wsemi/src/str2b64.mjs'
 import ltdtDiffByKey from 'wsemi/src/ltdtDiffByKey.mjs'
 import now2str from 'wsemi/src/now2str.mjs'
@@ -23,7 +23,8 @@ import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import maskDiagErr from 'wsemi/src/maskDiagErr.mjs'
 import fsIsFile from 'wsemi/src/fsIsFile.mjs'
 import fsIsFolder from 'wsemi/src/fsIsFolder.mjs'
-import fsDeleteFile from 'wsemi/src/fsDeleteFile.mjs'
+import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
+import fsWriteTextAtomic from 'wsemi/src/fsWriteTextAtomic.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
 import fsTaskCp from 'wsemi/src/fsTaskCp.mjs'
 import fsTreeFolder from 'wsemi/src/fsTreeFolder.mjs'
@@ -42,27 +43,31 @@ import ot from 'dayjs'
  *
  * 啟用刪除防抖(timeToleranceRemove>0)時主鍵值用作刪除tag之檔名，須通過wsemi之isFileName(依執行平台之規則：不含'/'與反斜線、不為'.'與'..'；Windows另不含冒號、< > " | ? *與控制字元)且組得之路徑位於fdTagRemove內。不合者：新增與刪除階段仍呼叫funAdd或funRemove，但不更新任務狀態、不讀寫刪任何tag檔，該項列入failed(msg為'failed to update task state'，該項error事件之msg為固定詞彙'invalid key value for tag file'，不帶主鍵值)，其餘項照常處理；補掃遇不合之tag檔名記錄error事件並保留該檔。未啟用刪除防抖時不檢查主鍵值
  *
+ * 刪除防抖(timeToleranceRemove>0)之任務狀態與處理順序：刪除階段(既有數據有、最新數據無)於funRemove成功後，先寫[刪除tag]、後移除完整任務之紀錄(fdTaskCpActualSrc)；寫tag失敗時完整任務未動，移除完整任務失敗時刪除本次新建之tag(原已存在之tag不動)，兩者皆記該項失敗(msg為'failed to update task state')；若刪除本次新建之tag亦失敗，原錯誤另記error事件，該項以刪tag失敗為原因(留下之tag於差異仍在時下輪重試即收斂)。tag檔以wsemi之fsWriteTextAtomic原子寫入(同資料夾暫存檔再改名，行程中途結束不留半份tag；tag檔名與內容格式不變)，失敗之固定訊息為'failed to write tag file'與'failed to delete tag file'(系統錯誤碼設於code)；補掃遇原子寫入時行程中止所殘留之暫存檔(檔名「主鍵.行程pid-時間戳-隨機碼.tmp」)不報錯亦不刪除(代價：主鍵名恰符合此樣式且其tag損毀者亦不報錯)。tag之有無以資料夾內之實際檔名與主鍵逐字相等判定：不分大小寫之檔案系統上若已有只差大小寫之他鍵tag，新增階段視為無自己之tag(不釋放該tag)，刪除階段該項失敗(error事件之msg為固定詞彙'tag file of another key differs only by letter case'，不帶主鍵值)且不覆寫該tag
+ *
+ * 刪除防抖之補掃(每輪執行)：tag已到期、完整任務已不存在且觸發任務仍在者，移除觸發任務並刪除tag(刪tag失敗時還原觸發任務下輪重試)。另補寫tag：觸發任務在、完整任務與tag皆無，且該主鍵不在本輪最新數據與既有數據者(舊版先移除完整任務後寫tag，寫tag失敗或中途結束者即留此狀態，其後不再比對出差異而觸發任務永遠留著)，補寫tag使其經防抖收斂；主鍵仍在最新數據或既有數據、最新數據為空、取數據失敗或主鍵不可作為tag檔名者不補寫
+ *
  * 本輪結果物件之格式為{ success: { add, modify, remove }, failed, msgCancel }：success之各陣列為處理成功之主鍵值；failed為失敗項陣列，各項為{ id, mode, event, msg }，id為主鍵值，mode為'add'、'modify'或'remove'，event為該階段之事件名，msg為固定詞彙（'funAdd failed'、'funModify failed'、'funRemove failed'或'failed to update task state'），原錯誤訊息只記於該項之error事件；msgCancel為本輪未進入逐項處理時之取消訊息（階段層級錯誤、'no data'、'no difference'等），否則為空字串。判定某項是否完成應以success為準，未列於success者一律視為未完成。funBeforeEnd與end事件之監聽函數各收到一份獨立之結果物件
  *
  * error事件(change事件與srLog.error)之msg為原錯誤訊息，其中之憑證（網址之帳密、password與token等鍵值對、Bearer）以wsemi之maskDiagText遮為***（超過20000字元者截斷）；useShowLog輸出至console之錯誤值以maskDiagErr遮罩，不含憑證且內容可檢查者原物件輸出，否則輸出同類別之遮罩副本
  *
  * change與end事件以wsemi(1.9.110以上)之evEmit逐一派發：監聽函數同步拋錯，或其回傳之原生Promise被reject(如async監聽函數)，皆不中止偵測流程亦不使行程結束，其餘監聽函數照常呼叫，每個拋出值各通報1次(reject者於派發之後通報)；使用端改寫回傳物件之emit者除外(拋錯者之後者不被呼叫，reject不攔截)。有監聽回傳物件之error事件者，由其收到{ fun: 'listener', name, msg, args }(msg為拋出之原值，args為該次派發之參數)；否則於srLog.error紀錄{ event: 'listener-error', name, msg }(msg遮憑證)，useShowLog時console輸出'change listener failed'或'end listener failed'與遮罩後之錯誤；error監聽函數本身亦拋錯或reject時，每個失敗之error監聽函數使原錯誤與其錯誤各紀錄1筆(後者name為'error'；其拋出或reject之值為undefined者只紀錄原錯誤)
  *
- * @param {Object} [opt={}] 輸入設定物件，預設{}
- * @param {String} [opt.keyId='keyId'] 輸入各筆數據之主鍵字串，預設'keyId'
- * @param {String} [opt.fdTagRemove='./_tagRemove'] 輸入暫存標記為刪除數據資料夾字串，預設'./_tagRemove'
- * @param {String} [opt.fdTaskCpActualSrc='./_taskCpActualSrc'] 輸入儲存來源端之完整任務狀態資料夾字串，預設'./_taskCpActualSrc'
- * @param {String} [opt.fdTaskCpSrc='./_taskCpSrc'] 輸入儲存來源端之觸發任務狀態資料夾字串，預設'./_taskCpSrc'
+ * @param {Object} [opt={}] 輸入設定物件，須為一般物件(原型為Object.prototype或null)，只讀其自有屬性且每鍵只讀一次(經wsemi之getOptReader)，未給或為null時各鍵取預設，預設{}；opt非一般物件(陣列、函數、類別實例等)或不可讀(已撤銷之Proxy)時各鍵視為未給，其中下列嚴格讀取之鍵以'invalid opt: must be a readable object'拒絕
+ * @param {String} [opt.keyId='id'] 輸入各筆數據之主鍵字串，須為非空白字串，給了而無效(非字串、空字串、空白)本函數回傳之Promise即reject，Error訊息為'invalid opt.keyId: must be a non-empty string'，不得靜默改用預設，預設'id'
+ * @param {String} [opt.fdTagRemove='./_tagRemove'] 輸入暫存標記為刪除數據資料夾字串，須為非空白字串(不含NUL字元)，給了而無效即reject(訊息如'invalid opt.fdTagRemove: must be a non-empty string')，不得靜默改用預設；啟用刪除防抖(timeToleranceRemove>0)時須可建立並作為資料夾使用，否則建構時reject(Error訊息為'invalid fdTagRemove: can not be created or used as a folder'，系統錯誤碼設於code，不帶路徑)，預設'./_tagRemove'
+ * @param {String} [opt.fdTaskCpActualSrc='./_taskCpActualSrc'] 輸入儲存來源端之完整任務狀態資料夾字串，須為非空白字串(不含NUL字元)，給了而無效即reject，不得靜默改用預設，預設'./_taskCpActualSrc'
+ * @param {String} [opt.fdTaskCpSrc='./_taskCpSrc'] 輸入儲存來源端之觸發任務狀態資料夾字串，須為非空白字串(不含NUL字元)，給了而無效即reject，不得靜默改用預設，預設'./_taskCpSrc'
  * @param {Object} [opt.srLog=null] 輸入事件紀錄物件，需提供函數info、warn與error，各接收一紀錄物件，供偵測數據變更時紀錄各階段事件，未提供時不進行紀錄，其中warn用於本輪有逐項處理失敗項時之彙總紀錄（事件fail-items-stage-main，欄位numFail、items與msg）；各函數可為async函數，不等待其完成，同步拋錯或回傳之Promise(含thenable)被reject皆接住而不影響偵測流程，useShowLog為true時於console輸出固定訊息'srLog.info failed'、'srLog.warn failed'或'srLog.error failed'(不回顯原錯誤)，預設null
  * @param {Boolean} [opt.useShowLog=true] 輸入是否於偵測過程將錯誤與取消訊息輸出至console布林值，預設true
- * @param {Function} [opt.funGetNew=null] 輸入取得最新數據之hash數據處理函數，須回傳資料陣列(可為async函數，await後須為陣列)，回傳非陣列(含undefined與null)視為錯誤，記錄錯誤事件(訊息不帶回傳值)並取消本輪，不進行比對與後續連動處理，為必須，預設null
- * @param {Function} [opt.funGetCurrent=null] 輸入取得既有數據之hash數據處理函數，須回傳資料陣列(可為async函數，await後須為陣列)，首次執行尚無既有數據時須回傳空陣列[]，回傳非陣列(含undefined與null)視為錯誤，記錄錯誤事件(訊息不帶回傳值)並取消本輪，不進行比對與後續連動處理，不會視同空陣列，為必須，預設null
- * @param {Function} [opt.funAdd=null] 輸入當有新資料時，需要連動處理之函數，接收該筆新資料，可為async函數，須可重複執行；拋錯或reject時僅該筆失敗，其餘照常處理；未給予時各筆視為成功，預設null
- * @param {Function} [opt.funModify=null] 輸入當有資料需更新時，需要連動處理之函數，接收該筆最新資料，可為async函數，須可重複執行；拋錯或reject時僅該筆失敗，其餘照常處理；未給予時各筆視為成功，預設null
- * @param {Function} [opt.funRemove=null] 輸入當有資料需刪除時，需要連動處理之函數，接收該筆既有資料，可為async函數，須可重複執行；拋錯或reject時僅該筆失敗，其餘照常處理；未給予時各筆視為成功，預設null
- * @param {Function} [opt.funAfterStart=null] 輸入偵測程序剛開始啟動時，需要處理之函數，預設null
- * @param {Function} [opt.funBeforeEnd=null] 輸入偵測程序要結束前，需要處理之函數，不論前面各階段有無錯誤皆會呼叫，接收本輪結果物件{ success, failed, msgCancel }（格式見上方說明），可為async函數，預設null
- * @param {Number} [opt.timeToleranceRemove=0] 輸入刪除任務之防抖時長，單位ms，預設0，代表不使用；使用時各刪除tag檔(位於fdTagRemove第1層，檔名為主鍵值)逐一檢查，單一tag失敗(檔名不合主鍵值規則、內容不可解析、時間缺漏或無效、讀取或刪除失敗、任務狀態紀錄讀寫失敗)記錄error事件(eventNameProcCoreRetake，欄位含主鍵、from: 'debounce'與msg，時間缺漏或無效之msg為固定詞彙'invalid time in tag file'、tag檔刪除失敗者為'failed to delete tag file')後續處理其他tag，失敗之tag檔保留原狀(不刪除、不改寫)且不移除其觸發任務，每輪重新回報，須由使用者修正或移除該檔；tag檔內容為{ time, hash }，time須為YYYY-MM-DDTHH:mm:ss加Z或±HH:mm之字串。待刪之項目再次出現而funAdd成功時，直接刪除其tag檔(不讀取內容)而取消待刪
+ * @param {Function} [opt.funGetNew=null] 輸入取得最新數據之hash數據處理函數，須回傳資料陣列(可為async函數，await後須為陣列)，回傳非陣列(含undefined與null)視為錯誤，記錄錯誤事件(訊息不帶回傳值)並取消本輪，不進行比對與後續連動處理，為必須(未給或非函數即reject，訊息'invalid opt.funGetNew: must be a function')，預設null
+ * @param {Function} [opt.funGetCurrent=null] 輸入取得既有數據之hash數據處理函數，須回傳資料陣列(可為async函數，await後須為陣列)，首次執行尚無既有數據時須回傳空陣列[]，回傳非陣列(含undefined與null)視為錯誤，記錄錯誤事件(訊息不帶回傳值)並取消本輪，不進行比對與後續連動處理，不會視同空陣列，為必須(未給或非函數即reject，訊息'invalid opt.funGetCurrent: must be a function')，預設null
+ * @param {Function} [opt.funAdd=null] 輸入當有新資料時，需要連動處理之函數，接收該筆新資料，可為async函數，須可重複執行；拋錯或reject時僅該筆失敗，其餘照常處理；未給予(undefined或null)時各筆視為成功，給了而非函數(如傳入物件、字串，或匯入整個模組物件而非其函數；undefined與null視為未給)本函數回傳之Promise即reject，Error訊息為'invalid opt.funAdd: must be a function'，不視為未給，預設null
+ * @param {Function} [opt.funModify=null] 輸入當有資料需更新時，需要連動處理之函數，接收該筆最新資料，可為async函數，須可重複執行；拋錯或reject時僅該筆失敗，其餘照常處理；未給予(undefined或null)時各筆視為成功，給了而非函數即reject(訊息'invalid opt.funModify: must be a function')，預設null
+ * @param {Function} [opt.funRemove=null] 輸入當有資料需刪除時，需要連動處理之函數，接收該筆既有資料，可為async函數，須可重複執行；拋錯或reject時僅該筆失敗，其餘照常處理；未給予(undefined或null)時各筆視為成功，給了而非函數即reject(訊息'invalid opt.funRemove: must be a function')，預設null
+ * @param {Function} [opt.funAfterStart=null] 輸入偵測程序剛開始啟動時，需要處理之函數，未給予(undefined或null)時不處理，給了而非函數即reject(訊息'invalid opt.funAfterStart: must be a function')，預設null
+ * @param {Function} [opt.funBeforeEnd=null] 輸入偵測程序要結束前，需要處理之函數，不論前面各階段有無錯誤皆會呼叫，接收本輪結果物件{ success, failed, msgCancel }（格式見上方說明），可為async函數，未給予(undefined或null)時不處理，給了而非函數即reject(訊息'invalid opt.funBeforeEnd: must be a function')，預設null
+ * @param {Number} [opt.timeToleranceRemove=0] 輸入刪除任務之防抖時長，單位ms，須為非負整數(數字字串如'60000'亦可，轉為數值使用)，預設0，代表不使用；給了而無效('1h'、小數、負數、Infinity、'0x10'等)本函數回傳之Promise即reject，Error訊息為'invalid opt.timeToleranceRemove: must be a non-negative integer'，不得靜默變成0(關閉防抖)或超大值(待刪永不執行)；使用時各刪除tag檔(位於fdTagRemove第1層，檔名為主鍵值)逐一檢查，單一tag失敗(檔名不合主鍵值規則、內容不可解析、時間缺漏或無效、讀取或刪除失敗、任務狀態紀錄讀寫失敗)記錄error事件(eventNameProcCoreRetake，欄位含主鍵、from: 'debounce'與msg，時間缺漏或無效之msg為固定詞彙'invalid time in tag file'、tag檔刪除失敗者為'failed to delete tag file')後續處理其他tag，失敗之tag檔保留原狀(不刪除、不改寫)且不移除其觸發任務，每輪重新回報，須由使用者修正或移除該檔；tag檔內容為{ time, hash }，time須為YYYY-MM-DDTHH:mm:ss加Z或±HH:mm之字串。待刪之項目再次出現而funAdd成功時，直接刪除其tag檔(不讀取內容)而取消待刪
  * @param {String} [opt.eventNameProcCallfunGetNew='proc-callfun-getNew'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-callfun-getNew'
  * @param {String} [opt.eventNameProcCallfunGetCurrent='proc-callfun-getCurrent'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-callfun-getCurrent'
  * @param {String} [opt.eventNameProcCompare='proc-compare'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-compare'
@@ -175,62 +180,13 @@ import ot from 'dayjs'
  */
 let WDataScheduler = async(opt = {}) => {
 
-    //keyId
-    let keyId = get(opt, 'keyId')
-    if (!isestr(keyId)) {
-        keyId = `id`
+    //rd, 讀取選項(wsemi getOptReader: 只讀opt之自有屬性, 每鍵只讀一次); K3例外之鍵(影響刪除時機、資料口徑、寫入目標或呼叫之函數)以嚴格讀取, 給了而無效即拋錯(本函數回傳之Promise reject), 未給(undefined與null)取預設; 其餘鍵無效取預設; 全部檢測通過後才建立任何資料夾
+    let rd = getOptReader('w-data-scheduler WDataScheduler', opt)
+
+    //isestrNonBlank
+    let isestrNonBlank = (v) => {
+        return typeof v === 'string' && v.trim() !== ''
     }
-
-    //fdTagRemove, 暫存標記為刪除數據資料夾
-    let fdTagRemove = get(opt, 'fdTagRemove')
-    if (!isestr(fdTagRemove)) {
-        fdTagRemove = './_tagRemove'
-    }
-
-    //fdTaskCpActualSrc, 儲存完整任務狀態資料夾
-    let fdTaskCpActualSrc = get(opt, 'fdTaskCpActualSrc')
-    if (!isestr(fdTaskCpActualSrc)) {
-        fdTaskCpActualSrc = './_taskCpActualSrc'
-    }
-    if (!fsIsFolder(fdTaskCpActualSrc)) {
-        fsCreateFolder(fdTaskCpActualSrc)
-    }
-
-    //fdTaskCpSrc, 儲存觸發任務狀態資料夾
-    let fdTaskCpSrc = get(opt, 'fdTaskCpSrc')
-    if (!isestr(fdTaskCpSrc)) {
-        fdTaskCpSrc = './_taskCpSrc'
-    }
-    if (!fsIsFolder(fdTaskCpSrc)) {
-        fsCreateFolder(fdTaskCpSrc)
-    }
-
-    //funGetNew
-    let funGetNew = get(opt, 'funGetNew')
-    if (!isfun(funGetNew)) {
-        throw new Error(`invalid funGetNew`)
-    }
-
-    //funGetCurrent
-    let funGetCurrent = get(opt, 'funGetCurrent')
-    if (!isfun(funGetCurrent)) {
-        throw new Error(`invalid funGetCurrent`)
-    }
-
-    //funAdd
-    let funAdd = get(opt, 'funAdd')
-
-    //funModify
-    let funModify = get(opt, 'funModify')
-
-    //funRemove
-    let funRemove = get(opt, 'funRemove')
-
-    //funAfterStart
-    let funAfterStart = get(opt, 'funAfterStart')
-
-    //funBeforeEnd
-    let funBeforeEnd = get(opt, 'funBeforeEnd')
 
     // //timeToleranceAdd
     // let timeToleranceAdd = get(opt, 'timeToleranceAdd')
@@ -246,116 +202,150 @@ let WDataScheduler = async(opt = {}) => {
     // }
     // timeToleranceModify = cdbl(timeToleranceModify)
 
-    //timeToleranceRemove
-    let timeToleranceRemove = get(opt, 'timeToleranceRemove')
-    if (!isp0int(timeToleranceRemove)) {
-        timeToleranceRemove = 0
-    }
-    timeToleranceRemove = cdbl(timeToleranceRemove)
+    //timeToleranceRemove, 刪除任務之防抖時長(ms), 0代表不使用; 數字字串照收, 非負整數以外(含'1h'、小數、負數、Infinity、'0x10')拒絕, 不得靜默變成0(關閉防抖)或超大值(待刪永不執行)
+    let timeToleranceRemove = rd.strictInt('timeToleranceRemove', 0, { min: 0 }, 'a non-negative integer')
 
-    //延遲偵測是否創建資料夾
-    // if (timeToleranceModify >= 0 && !fsIsFolder(fdTagModify)) {
-    //     fsCreateFolder(fdTagModify)
-    // }
-    if (timeToleranceRemove > 0 && !fsIsFolder(fdTagRemove)) {
-        fsCreateFolder(fdTagRemove)
+    //keyId, 各筆數據之主鍵字串
+    let keyId = rd.strict('keyId', 'id', isestrNonBlank, 'a non-empty string')
+
+    //fdTagRemove, 暫存標記為刪除數據資料夾
+    let fdTagRemove = rd.strictPath('fdTagRemove', './_tagRemove', { nonBlank: true })
+
+    //fdTaskCpActualSrc, 儲存完整任務狀態資料夾
+    let fdTaskCpActualSrc = rd.strictPath('fdTaskCpActualSrc', './_taskCpActualSrc', { nonBlank: true })
+
+    //fdTaskCpSrc, 儲存觸發任務狀態資料夾
+    let fdTaskCpSrc = rd.strictPath('fdTaskCpSrc', './_taskCpSrc', { nonBlank: true })
+
+    //funGetNew, 必須
+    let funGetNew = rd.strict('funGetNew', null, isfun, 'a function')
+    if (funGetNew === null) {
+        throw new Error('invalid opt.funGetNew: must be a function')
     }
 
-    //genTaskCp, 建立任務狀態紀錄(因不使用偵測端, 故設定fdTar=fdSrc); 紀錄資料夾無法建立或使用時(fsTaskCp拋錯)於建構時即拋固定訊息(不帶路徑, 系統錯誤碼設於code), 否則各項紀錄之讀寫皆失敗
+    //funGetCurrent, 必須
+    let funGetCurrent = rd.strict('funGetCurrent', null, isfun, 'a function')
+    if (funGetCurrent === null) {
+        throw new Error('invalid opt.funGetCurrent: must be a function')
+    }
+
+    //funAdd, 給了而非函數即拒絕(不得視為未給而使各筆被記為成功)
+    let funAdd = rd.strict('funAdd', null, isfun, 'a function')
+
+    //funModify
+    let funModify = rd.strict('funModify', null, isfun, 'a function')
+
+    //funRemove
+    let funRemove = rd.strict('funRemove', null, isfun, 'a function')
+
+    //funAfterStart
+    let funAfterStart = rd.strict('funAfterStart', null, isfun, 'a function')
+
+    //funBeforeEnd
+    let funBeforeEnd = rd.strict('funBeforeEnd', null, isfun, 'a function')
+
+    //eventNameProcCallfunGetNew
+    let eventNameProcCallfunGetNew = rd('eventNameProcCallfunGetNew', 'proc-callfun-getNew', isestr, 'a non-empty string', `'proc-callfun-getNew'`)
+
+    //eventNameProcCallfunGetCurrent
+    let eventNameProcCallfunGetCurrent = rd('eventNameProcCallfunGetCurrent', 'proc-callfun-getCurrent', isestr, 'a non-empty string', `'proc-callfun-getCurrent'`)
+
+    //eventNameProcCompare
+    let eventNameProcCompare = rd('eventNameProcCompare', 'proc-compare', isestr, 'a non-empty string', `'proc-compare'`)
+
+    //eventNameProcAddCallfunAdd
+    let eventNameProcAddCallfunAdd = rd('eventNameProcAddCallfunAdd', 'proc-add-callfun-add', isestr, 'a non-empty string', `'proc-add-callfun-add'`)
+
+    //eventNameProcDiffCallfunModify
+    let eventNameProcDiffCallfunModify = rd('eventNameProcDiffCallfunModify', 'proc-diff-callfun-modify', isestr, 'a non-empty string', `'proc-diff-callfun-modify'`)
+
+    //eventNameProcRemoveCallfunRemove
+    let eventNameProcRemoveCallfunRemove = rd('eventNameProcRemoveCallfunRemove', 'proc-remove-callfun-remove', isestr, 'a non-empty string', `'proc-remove-callfun-remove'`)
+
+    //eventNameProcCallfunAfterStart
+    let eventNameProcCallfunAfterStart = rd('eventNameProcCallfunAfterStart', 'proc-callfun-afterStart', isestr, 'a non-empty string', `'proc-callfun-afterStart'`)
+
+    //eventNameProcCallfunBeforeEnd
+    let eventNameProcCallfunBeforeEnd = rd('eventNameProcCallfunBeforeEnd', 'proc-callfun-beforeEnd', isestr, 'a non-empty string', `'proc-callfun-beforeEnd'`)
+
+    //eventNameProcCoreDetect
+    let eventNameProcCoreDetect = rd('eventNameProcCoreDetect', 'proc-coreDetect', isestr, 'a non-empty string', `'proc-coreDetect'`)
+
+    //eventNameProcRetakeRemove
+    let eventNameProcRetakeRemove = rd('eventNameProcRetakeRemove', 'proc-retake-remove', isestr, 'a non-empty string', `'proc-retake-remove'`)
+
+    //eventNameProcCoreRetake
+    let eventNameProcCoreRetake = rd('eventNameProcCoreRetake', 'proc-coreRetake', isestr, 'a non-empty string', `'proc-coreRetake'`)
+
+    //useShowLog
+    let useShowLog = rd('useShowLog', true, isbol, 'a boolean', 'true')
+
+    //srLog, 各函數(info、warn、error)逐一判斷, 未提供者不紀錄
+    let srLog = rd.read('srLog')
+    if (srLog === undefined || srLog === null) {
+        srLog = null
+    }
+
+    //mkFolderErr, 資料夾無法建立或使用之固定訊息(不帶路徑與原錯誤訊息, 系統錯誤碼設於code); 紀錄資料夾與tag資料夾共用此一格式
+    let mkFolderErr = (name, err) => {
+        let msg = `invalid ${name}: can not be created or used as a folder`
+        let code = get(err, 'code')
+        if (typeof code === 'string' && code !== '') {
+            return genErr(code, msg)
+        }
+        return new Error(msg)
+    }
+
+    //genTaskCp, 建立任務狀態紀錄(因不使用偵測端, 故設定fdTar=fdSrc); 紀錄資料夾無法建立或使用時(fsTaskCp拋錯)於建構時即拋固定訊息, 否則各項紀錄之讀寫皆失敗
     let genTaskCp = (fd, name) => {
         try {
             return fsTaskCp(fd, fd)
         }
         catch (err) {
-            let e = new Error(`invalid ${name}: can not be created or used as a folder`)
-            if (err.code !== undefined) {
-                e.code = err.code
-            }
-            throw e
+            throw mkFolderErr(name, err)
         }
+    }
+
+    //prepTagFolder, 啟用刪除防抖時tag資料夾須可建立並作為資料夾使用(以stat跟進連結判定, 同fsTaskCp對紀錄資料夾之判定), 否則建構時即拒絕, 不得到刪除階段才逐筆失敗
+    let prepTagFolder = (fd, name) => {
+        let err = null
+        if (!fsIsFolder(fd)) {
+            try {
+                chkFsResult(fsCreateFolder(fd), 'failed to create folder')
+            }
+            catch (e) {
+                err = e
+            }
+        }
+        let ok = false
+        try {
+            ok = fs.statSync(fd).isDirectory()
+        }
+        catch (e) {
+            ok = false
+            if (err === null) {
+                err = e
+            }
+        }
+        if (!ok) {
+            throw mkFolderErr(name, err)
+        }
+    }
+
+    //延遲偵測是否創建資料夾(選項已全部檢測通過)
+    // if (timeToleranceModify >= 0 && !fsIsFolder(fdTagModify)) {
+    //     fsCreateFolder(fdTagModify)
+    // }
+    if (timeToleranceRemove > 0) {
+        prepTagFolder(fdTagRemove, 'fdTagRemove')
     }
 
     //otkActual, otk
     let otkActual = genTaskCp(fdTaskCpActualSrc, 'fdTaskCpActualSrc')
     let otk = genTaskCp(fdTaskCpSrc, 'fdTaskCpSrc')
 
-    //eventNameProcCallfunGetNew
-    let eventNameProcCallfunGetNew = get(opt, 'eventNameProcCallfunGetNew')
-    if (!isestr(eventNameProcCallfunGetNew)) {
-        eventNameProcCallfunGetNew = 'proc-callfun-getNew'
-    }
-
-    //eventNameProcCallfunGetCurrent
-    let eventNameProcCallfunGetCurrent = get(opt, 'eventNameProcCallfunGetCurrent')
-    if (!isestr(eventNameProcCallfunGetCurrent)) {
-        eventNameProcCallfunGetCurrent = 'proc-callfun-getCurrent'
-    }
-
-    //eventNameProcCompare
-    let eventNameProcCompare = get(opt, 'eventNameProcCompare')
-    if (!isestr(eventNameProcCompare)) {
-        eventNameProcCompare = 'proc-compare'
-    }
-
-    //eventNameProcAddCallfunAdd
-    let eventNameProcAddCallfunAdd = get(opt, 'eventNameProcAddCallfunAdd')
-    if (!isestr(eventNameProcAddCallfunAdd)) {
-        eventNameProcAddCallfunAdd = 'proc-add-callfun-add'
-    }
-
-    //eventNameProcDiffCallfunModify
-    let eventNameProcDiffCallfunModify = get(opt, 'eventNameProcDiffCallfunModify')
-    if (!isestr(eventNameProcDiffCallfunModify)) {
-        eventNameProcDiffCallfunModify = 'proc-diff-callfun-modify'
-    }
-
-    //eventNameProcRemoveCallfunRemove
-    let eventNameProcRemoveCallfunRemove = get(opt, 'eventNameProcRemoveCallfunRemove')
-    if (!isestr(eventNameProcRemoveCallfunRemove)) {
-        eventNameProcRemoveCallfunRemove = 'proc-remove-callfun-remove'
-    }
-
-    //eventNameProcCallfunAfterStart
-    let eventNameProcCallfunAfterStart = get(opt, 'eventNameProcCallfunAfterStart')
-    if (!isestr(eventNameProcCallfunAfterStart)) {
-        eventNameProcCallfunAfterStart = 'proc-callfun-afterStart'
-    }
-
-    //eventNameProcCallfunBeforeEnd
-    let eventNameProcCallfunBeforeEnd = get(opt, 'eventNameProcCallfunBeforeEnd')
-    if (!isestr(eventNameProcCallfunBeforeEnd)) {
-        eventNameProcCallfunBeforeEnd = 'proc-callfun-beforeEnd'
-    }
-
-    //eventNameProcCoreDetect
-    let eventNameProcCoreDetect = get(opt, 'eventNameProcCoreDetect')
-    if (!isestr(eventNameProcCoreDetect)) {
-        eventNameProcCoreDetect = 'proc-coreDetect'
-    }
-
-    //eventNameProcRetakeRemove
-    let eventNameProcRetakeRemove = get(opt, 'eventNameProcRetakeRemove')
-    if (!isestr(eventNameProcRetakeRemove)) {
-        eventNameProcRetakeRemove = 'proc-retake-remove'
-    }
-
-    //eventNameProcCoreRetake
-    let eventNameProcCoreRetake = get(opt, 'eventNameProcCoreRetake')
-    if (!isestr(eventNameProcCoreRetake)) {
-        eventNameProcCoreRetake = 'proc-coreRetake'
-    }
-
-    //useShowLog
-    let useShowLog = get(opt, 'useShowLog')
-    if (!isbol(useShowLog)) {
-        useShowLog = true
-    }
-
     //ev
     let ev = evem()
-
-    //srLog
-    let srLog = get(opt, 'srLog', null)
 
     //warnSrLogFail, 使用端紀錄函數失效時之提示, 固定訊息不回顯原錯誤; console本身拋錯亦不得外拋(本函數亦於Promise之拒絕處理內呼叫)
     let warnSrLogFail = (level) => {
@@ -473,6 +463,31 @@ let WDataScheduler = async(opt = {}) => {
         return fp
     }
 
+    //msgTagNameConflict, tag資料夾內已有只差大小寫之他鍵tag(不分大小寫之檔案系統上兩主鍵指向同一檔)時之固定訊息(不帶主鍵值)
+    let msgTagNameConflict = 'tag file of another key differs only by letter case'
+
+    //getTagState, 主鍵值fn之tag狀態, 以資料夾內之實際檔名與主鍵逐字相等為準(不分大小寫之檔案系統上, 路徑存在不代表是自己之tag): 'own'(有逐字相同檔名之tag檔)、'none'(無)、'other'(該路徑已有檔案, 但實際檔名與主鍵只差大小寫, 屬他鍵之tag, 不得刪除或覆寫); 主鍵值不合檔名規則者拋固定訊息(getFpTag)
+    let getTagState = (fdTag, fn) => {
+
+        //fp
+        let fp = getFpTag(fdTag, fn)
+
+        //check, 路徑上無檔案
+        if (!fsIsFile(fp)) {
+            return 'none'
+        }
+
+        //names, 資料夾內之實際檔名
+        let names = fs.readdirSync(fdTag)
+
+        //check
+        if (names.includes(fn)) {
+            return 'own'
+        }
+
+        return 'other'
+    }
+
     //addTagCore
     let addTagCore = async (mode, fn, hash = '') => {
 
@@ -507,8 +522,9 @@ let WDataScheduler = async(opt = {}) => {
             hash,
         }
 
-        //writeFileSync
-        fs.writeFileSync(fp, JSON.stringify(o), 'utf8')
+        //fsWriteTextAtomic, 原子寫入(同資料夾暫存檔再取代), 行程中途結束時不留半份tag; 上層資料夾須已存在(建構時已確認), 失敗拋固定訊息(系統錯誤碼設於code)
+        let r = fsWriteTextAtomic(fp, JSON.stringify(o), { createParent: false })
+        chkFsResult(r, 'failed to write tag file')
 
     }
 
@@ -566,8 +582,8 @@ let WDataScheduler = async(opt = {}) => {
         //fp, 增加/變更/刪除清單資料夾內之檔案路徑
         let fp = getFpTag(fdTag, fn)
 
-        //check, 預期要有檔案, 若無檔案無法讀取內容
-        if (!fsIsFile(fp)) {
+        //check, 預期要有自己之tag檔, 若無(含只差大小寫之他鍵tag)則不讀取內容
+        if (getTagState(fdTag, fn) !== 'own') {
             return {
                 b: false,
                 msg: `fp[${fp}] is not a file`,
@@ -668,13 +684,13 @@ let WDataScheduler = async(opt = {}) => {
         //fp, 增加/變更/刪除清單資料夾內之檔案路徑
         let fp = getFpTag(fdTag, fn)
 
-        //check, 若有檔案才刪除
-        if (!fsIsFile(fp)) {
+        //check, 有自己之tag檔才刪除(只差大小寫之他鍵tag不刪)
+        if (getTagState(fdTag, fn) !== 'own') {
             return
         }
 
-        //fsDeleteFile, 釋放即取消待刪, 不讀取tag內容(內容無法判讀之tag亦直接刪除)
-        let r = fsDeleteFile(fp)
+        //fsDeleteFileSafe, 釋放即取消待刪, 不讀取tag內容(內容無法判讀之tag亦直接刪除); 占用類錯誤(Windows下被他行程開著)有界重試, 同步阻塞合計50毫秒(retries: 1)
+        let r = fsDeleteFileSafe(fp, { retries: 1 })
 
         //check, 刪除失敗拋固定訊息(系統錯誤碼設於code)
         chkFsResult(r, 'failed to delete tag file')
@@ -940,6 +956,75 @@ let WDataScheduler = async(opt = {}) => {
                 return
             }
 
+            //recoverOrphanTrigger, 啟用刪除防抖時, 觸發任務在、完整任務與tag皆無, 且該主鍵不在最新數據與既有數據(使用端已無該筆)者, 補寫tag使其經防抖收斂(舊版先移除完整任務後寫tag, 中途結束或寫tag失敗者即留此狀態, 下輪不再比對出差異而觸發任務永遠留著); 主鍵仍在最新數據或既有數據者(如僅完整任務紀錄被清空)不處理; 需最新數據與既有數據皆已取得且最新數據非空(否則無法判定主鍵之去留, 不執行); 不論本輪有無差異皆執行(穩態下無差異, 此狀態不會自行消失); 單筆補寫tag失敗記錄error事件續下一筆, 不影響本輪結果
+            if (timeToleranceRemove > 0) {
+                try {
+
+                    //keysData, 最新數據與既有數據之主鍵
+                    let keysData = new Set()
+                    for (let v of [...itemsAtt, ...itemsCur]) {
+                        keysData.add(String(get(v, keyId)))
+                    }
+
+                    //kpSrc, 觸發任務紀錄之全部主鍵與hash; 紀錄讀不到者不判定(補掃與逐項處理階段遇同一故障自會記錄error事件, 此處判定所需之讀取失敗皆不重複記錄, 僅補寫tag本身之失敗記錄)
+                    let kpSrc = {}
+                    try {
+                        kpSrc = otkSrc.readKp()
+                    }
+                    catch (err) {
+                        kpSrc = {}
+                    }
+
+                    for (let id of Object.keys(kpSrc)) {
+
+                        //check, 觸發任務存在, 且主鍵不在最新數據與既有數據
+                        if (!isestr(kpSrc[id]) || keysData.has(id)) {
+                            continue
+                        }
+
+                        //b, 是否須補寫tag: 該位置無tag(自己之或只差大小寫之他鍵者皆不補寫; 主鍵值不可作為tag檔名者亦視為不補寫)且完整任務已不存在
+                        let b = false
+                        try {
+                            b = getTagState(fdTagRemove, id) === 'none' && !isestr(otkActualSrc.get(id))
+                        }
+                        catch (err) {
+                            b = false
+                        }
+
+                        //check
+                        if (!b) {
+                            continue
+                        }
+
+                        try {
+
+                            //addTagRemove
+                            await addTagRemove(id)
+
+                            srLogInfo({ event: eventNameProcRetakeRemove, [keyId]: id, from: 'debounce', msg: 'add-tag' })
+
+                        }
+                        catch (err) {
+                            if (useShowLog) {
+                                safeCall(() => {
+                                    console.log(maskDiagErr(err))
+                                })
+                            }
+                            srLogError({ event: eventNameProcCoreRetake, [keyId]: id, from: 'debounce', msg: maskDiagText(getErrorMessage(err)) })
+                        }
+                    }
+
+                }
+                catch (err) {
+                    if (useShowLog) {
+                        safeCall(() => {
+                            console.log(maskDiagErr(err))
+                        })
+                    }
+                    srLogError({ event: eventNameProcCoreRetake, from: 'debounce', msg: maskDiagText(getErrorMessage(err)) })
+                }
+            }
+
             // //check, itemsCur第1次執行會無數據, 不能偵測報錯
             // if (size(itemsCur) === 0) {
             //     console.log(`invalid data, task canceled`) //程序發生錯誤, 不進行後續動作
@@ -1040,17 +1125,12 @@ let WDataScheduler = async(opt = {}) => {
 
                 try {
 
-                    //check, 啟用刪除防抖時主鍵值須可作為刪除tag檔名, 不合者拋錯而該項不更新任務狀態
-                    if (timeToleranceRemove > 0) {
-                        getFpTag(fdTagRemove, v[keyId])
-                    }
-
-                    //otkActualSrc.remove
-                    otkActualSrc.remove(v[keyId])
-
                     //check
                     if (timeToleranceRemove <= 0) {
                         //若未給予刪除誤差
+
+                        //otkActualSrc.remove
+                        otkActualSrc.remove(v[keyId])
 
                         //otkSrc.remove
                         otkSrc.remove(v[keyId])
@@ -1060,20 +1140,51 @@ let WDataScheduler = async(opt = {}) => {
                     else {
                         //若有給予刪除誤差
 
-                        //checkTagRemove
-                        let r = await checkTagRemove(v[keyId], { checkTime: false })
+                        //tagState, 主鍵值須可作為刪除tag檔名, 不合者拋錯而該項不更新任務狀態; 以實際檔名判定是否已有自己之tag
+                        let tagState = getTagState(fdTagRemove, v[keyId])
 
-                        //check, 是否位於刪除清單
-                        if (r.b) {
-                            //若位於刪除清單, 不處理
+                        //check, 同位置已有只差大小寫之他鍵tag(不得視為自己之tag, 亦不得覆寫), 該項失敗而不更新任務狀態
+                        if (tagState === 'other') {
+                            throw new Error(msgTagNameConflict)
+                        }
+
+                        //b, 本次是否新建tag
+                        let b = tagState === 'none'
+
+                        //先寫[刪除tag], 後移除完整任務: 寫tag失敗時完整任務未動; 若先移除完整任務而寫tag失敗, 使用端之funRemove已成功(既有數據已無該筆), 下輪不再比對出差異, 觸發任務將永遠留著
+                        if (b) {
+                            await addTagRemove(v[keyId])
+                        }
+
+                        //otkActualSrc.remove
+                        try {
+                            otkActualSrc.remove(v[keyId])
+                        }
+                        catch (err) {
+                            //移除失敗: 刪除本次新建之tag(原已存在之tag不動), 使狀態回到本項處理前; 刪tag亦失敗時原錯誤另行紀錄, 該項以刪tag失敗為原因(孤兒tag須處理)
+                            if (b) {
+                                try {
+                                    await releaseTagRemove(v[keyId])
+                                }
+                                catch (errTag) {
+                                    if (useShowLog) {
+                                        safeCall(() => {
+                                            console.log(maskDiagErr(err))
+                                        })
+                                    }
+                                    srLogError({ event: eventNameProcRemoveCallfunRemove, [keyId]: id, msg: maskDiagText(getErrorMessage(err)) })
+                                    throw errTag
+                                }
+                            }
+                            throw err
+                        }
+
+                        //check, 是否本次新建tag
+                        if (b) {
+                            srLogInfo({ event: eventNameProcRemoveCallfunRemove, [keyId]: id, msg: 'add-tag' })
                         }
                         else {
-                            //若非位於刪除清單, 呼叫addTagRemove新增[刪除tag]
-
-                            //addTagRemove
-                            await addTagRemove(v[keyId])
-
-                            srLogInfo({ event: eventNameProcRemoveCallfunRemove, [keyId]: id, msg: 'add-tag' })
+                            //若已位於刪除清單, 不處理
                         }
 
                     }
@@ -1271,6 +1382,9 @@ let WDataScheduler = async(opt = {}) => {
             srLogError({ event: eventNameProcCoreDetect, msg: maskDiagText(getErrorMessage(err)) })
         })
 
+    //reTmpTagName, wsemi fsWriteTextAtomic之暫存檔名樣式(「目標檔名.行程pid-時間戳base36-隨機碼.tmp」, 隨機碼至多4碼)
+    let reTmpTagName = /\.\d+-[0-9a-z]+-[0-9a-z]{0,4}\.tmp$/
+
     let coreRetake = async() => {
 
         //check
@@ -1344,6 +1458,11 @@ let WDataScheduler = async(opt = {}) => {
 
             }
             catch (err) {
+                //原子寫入tag時行程中止所殘留之暫存檔(檔名為「主鍵.行程pid-時間戳-隨機碼.tmp」)不是tag, 其內容常不完整, 不得每輪報錯; 檔名吻合者之處理失敗略過不記(合法之tag內容必可判讀, 故吻合此檔名之合法主鍵其tag仍照常處理, 僅其tag本身損毀時不報錯)
+                if (reTmpTagName.test(v.name)) {
+                    return
+                }
+
                 //失敗之tag檔保留原狀(不刪除、不改寫、不移除觸發任務): 無法判讀時不執行刪除, 每輪記錄error事件提示處理
                 if (useShowLog) {
                     safeCall(() => {

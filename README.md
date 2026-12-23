@@ -162,6 +162,41 @@ ev.on('end', (r) => {
 
 ## Breaking changes
 
+### Option values that are given but invalid are rejected
+Applies to the release after 1.0.103. Requires `wsemi` 1.9.121 or later.
+
+The options are read with `getOptReader` of `wsemi`. Not giving an option (`undefined` or `null`) still takes its default and behaves as before; only a value that is given and invalid changes.
+
+- **Before**: an invalid `timeToleranceRemove` (for example `'1h'`, `3600000.5`, `-1`, `Infinity`, `'0x10'`) was not rejected; depending on the value it silently switched the delete debounce off or was converted to a number. An invalid `keyId` (not a string, empty or blank) silently became `'id'`, and an invalid `fdTagRemove`, `fdTaskCpActualSrc` or `fdTaskCpSrc` silently became its default folder. A `funAdd`, `funModify`, `funRemove`, `funAfterStart` or `funBeforeEnd` that was not a function (for example an imported module object instead of its function) was treated as not given, so every item was reported as successful without calling anything.
+- **Now**: the promise returned by `WDataScheduler` rejects before any folder is created and before anything is detected, with a fixed message that does not contain the given value:
+  - `invalid opt.timeToleranceRemove: must be a non-negative integer` (a number, or a string such as `'60000'` or `'6e4'`; `0` and `'0'` keep the debounce off);
+  - `invalid opt.keyId: must be a non-empty string`;
+  - `invalid opt.fdTagRemove`, `invalid opt.fdTaskCpActualSrc` or `invalid opt.fdTaskCpSrc` followed by `: must be a non-empty string` (or `: must not contain a NUL character`);
+  - `invalid opt.funAdd: must be a function` (the same for `funModify`, `funRemove`, `funAfterStart` and `funBeforeEnd`).
+- **Message change**: a missing or non-function `funGetNew` / `funGetCurrent` now rejects with `invalid opt.funGetNew: must be a function` / `invalid opt.funGetCurrent: must be a function` (it was `invalid funGetNew` / `invalid funGetCurrent`), and a record folder path containing a NUL character rejects with `invalid opt.<name>: must not contain a NUL character` (it was `invalid <name>: can not be created or used as a folder`). The other options (event names, `useShowLog`, `srLog`) keep falling back to their defaults.
+- **Migration**: pass `undefined` (or leave the option out) instead of a placeholder that is not a valid value, and pass the function itself to the callbacks. `opt.keyId` defaults to `'id'`, as the documentation of the option now states.
+
+### With `timeToleranceRemove > 0`, `fdTagRemove` must be usable as a folder
+Applies to the release after 1.0.103.
+
+- **Before**: when `fdTagRemove` could not be created or used as a folder (for example the path is an existing file), the construction succeeded and every tag operation failed later, item by item.
+- **Now**: the promise returned by `WDataScheduler` rejects with `invalid fdTagRemove: can not be created or used as a folder` (the system error code is set as `code`, the message has no path), in the same way as for `fdTaskCpActualSrc` and `fdTaskCpSrc`, and nothing is detected. Without `timeToleranceRemove`, `fdTagRemove` is not used and not checked.
+- **Migration**: make sure `fdTagRemove` is a usable folder, or handle the rejection.
+
+### The delete debounce writes the tag before the record is removed, and recovers an orphan trigger record
+Applies to the release after 1.0.103. Only with `timeToleranceRemove > 0`.
+
+- **Before**: in the round that reports an item as removed, `funRemove` was called, then the task record of the full task was removed, then the tag file was written. When writing the tag failed, the item was reported as failed after its record was already removed, so no later round could make the retake release its trigger record. The tag file was written in place, so an interrupted write could leave a truncated file, which the retake then reported in every round.
+- **Now**: after `funRemove` succeeded, the tag is written first and the record of the full task is removed second. When the removal fails, the tag that this call created is deleted again (a tag that already existed is kept), and the item fails with `failed to update task state`; when deleting the tag also fails, the error of the removal is recorded as its own `error` event of the same stage, the error of the tag deletion is the reason of the failed item, and the tag stays. The tag is written atomically (`<key>.<pid>-<time>-<random>.tmp` in `fdTagRemove`, then renamed; the file name and content of the tag are unchanged), the parent folder is not created on the fly, and a failure of the write is reported as `failed to write tag file`. A temporary file left by an interrupted write is not reported by the retake in every round (a failed tag whose name has the temporary-file form is skipped silently, so a key that has exactly that form and a broken tag is not reported either). A trigger record whose key is no longer in `funGetNew` and `funGetCurrent`, whose tag is missing and whose full-task record is absent (the leftover of a failed delete stage) now gets a tag in the next round, so the retake can release it.
+- **Migration**: nothing to change; a retried item behaves as before. `funRemove` must still be safe to call again.
+
+### On a case-insensitive file system, a tag of another letter case is not taken as the tag of the key
+Applies to the release after 1.0.103. Only with `timeToleranceRemove > 0`.
+
+- **Before**: on Windows, the key `Abc` found the tag file `abc` of another key as its own (the file system resolves both names to the same file), so the tags of the two keys were read, written and deleted as one.
+- **Now**: the tag of a key exists only when the name listed in `fdTagRemove` equals the key as it is. In the add stage another-case tag is taken as "no tag of its own" (nothing is deleted). In the delete stage the item fails with `failed to update task state` (the `error` event carries `tag file of another key differs only by letter case`, without the key value), after `funRemove` has been called. A case-sensitive file system is not affected.
+- **Migration**: do not use keys that differ only in letter case; rename or remove the tag file of the other key by hand.
+
 ### All listeners are called, and rejections of `async` listeners are caught
 Applies to the release after 1.0.94. Requires `wsemi` 1.9.110 or later.
 
