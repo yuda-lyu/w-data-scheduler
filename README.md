@@ -18,6 +18,9 @@ A scheduler for data.
 - 不適用:刪除須延後確認者(`funRemove` 於偵測到缺漏之當輪即呼叫;`timeToleranceRemove` 只延後移除觸發任務紀錄)
 - 不適用:來源全部清空時要逐項刪除者(`funGetNew` 回傳空陣列時整輪取消)
 - 不適用:資料之單向同步請用 w-data-syncer;分階段抓取與去重請用 w-data-pipeline;任務狀態紀錄與告警請用 w-sysstate
+- 不適用:同一組任務紀錄資料夾同時執行多輪(同一行程內後到之輪取消;不同行程須由外部排程避免)
+- 不適用:多個數據來源共用同一組任務紀錄資料夾(兩份清單皆無之主鍵,其紀錄會被移除),請各給一組
+- 使用端函數(funGetNew、funGetCurrent、funAdd、funModify、funRemove、funAfterStart、funBeforeEnd)須自帶時限:永不完成者該輪不會結束,同一行程內使用同一組資料夾之後續各輪皆取消
 
 ## API 一覽
 <!-- wpt:api:start -->
@@ -162,6 +165,112 @@ ev.on('end', (r) => {
 
 ## Breaking changes
 
+### After a failed write, the task records are brought back in line with your data
+Applies to the release after 1.0.104. Also with `timeToleranceRemove` 0, unless a point says otherwise.
+
+- **Before**: when a write of a tag or a task record failed once, or the process ended between two writes, the records could stay different from your data forever, because no later round found a difference. The readers of `fdTaskCpSrc` then never received that added, changed or removed item.
+  - With `timeToleranceRemove > 0`, an item that was missing for one round and appeared again, and whose record could not be saved in that round, was still released when its old tag expired: the trigger record of an item that you still have was removed.
+- **Now**: one failed write no longer makes the readers of `fdTaskCpSrc` miss an item.
+  - **A mark is written first.** Before `funAdd` or `funModify` is called, the record of the full task of that item (in `fdTaskCpActualSrc`) is set to the fixed value `(pending)`. After the function succeeded, the trigger record (in `fdTaskCpSrc`) is written, and then the mark is replaced. When the mark can not be written, the function is not called and the item fails with `failed to update task state`. The mark is never written to `fdTaskCpSrc`, and no event is emitted for it.
+  - **The records are compared with your lists once per round**, after both lists were read and compared and before the items are processed. None of your functions is called for this. The change events have `event: 'proc-retake-remove'` (`opt.eventNameProcRetakeRemove`), the key, `from: 'debounce'` and the `msg` below.
+    - Item in both lists: missing records are written (`restore-record`), and only then is a tag that is left deleted (`release-tag`, not followed by `done`). A record that still has the mark is computed from the item that `funGetCurrent` returned, that is, from what `funAdd` or `funModify` really did.
+      - Not written: the record has the mark, there is neither a trigger record nor a tag, and the two lists give different data for the item. This is, for example, data that you had before you started to use this package and that `funModify` could not change yet. The modify stage handles it, and the readers of `fdTaskCpSrc` receive it once `funModify` succeeded. If your source goes back to the data that you already have before that, they receive this data once as an added item.
+    - Item in neither list, with `timeToleranceRemove > 0`: when its trigger record exists, a tag with the current time is written and then the record of the full task is removed (`add-tag`); the trigger record is released after `timeToleranceRemove` as usual. A pending removal (the record of the full task is already gone and the tag exists) keeps its tag. When its trigger record is already gone, only the record of the full task is removed (`remove-record`).
+    - Item in neither list, with `timeToleranceRemove` 0: the trigger record and then the record of the full task are removed (`remove-record`).
+    - Item in one of the lists: handled by the add or delete stage, as before.
+    - A failure is reported as a `proc-coreRetake` `error` event with the key and is tried again in the next round. It is not listed in `failed`.
+  - **An item whose removal is pending and that `funGetNew` returns again is no longer pending**, also when the rest of the round fails (`funGetCurrent`, the comparison or `funAdd`): its tag is deleted as soon as the latest data were read and accepted (an array that is not empty, with a valid and unique key in every row), before `funGetCurrent` is called. When the item is missing again later, `timeToleranceRemove` starts again. Before, the tag was kept until `funAdd` succeeded, and its old time was used.
+    - The following cases are excepted; the old time can still be used after them: `fdTaskCpSrc` can not be read, `fdTagRemove` can not be listed, every write of the round fails, the tag can not be deleted (for example the file is in use) and the round ends before the item is processed or `fdTaskCpActualSrc` can not be read, or the process ends before the first write of the round. No `error` event tells you about them in that round.
+    - The event with `msg: 'release-tag'` is emitted when the item is processed, as described above. When the round ends before that, it is emitted at the start of the retake, with `event: 'proc-retake-remove'`.
+  - **No pending removal is released in a round without the latest data**: `funAfterStart` or `funGetNew` failed, `funGetNew` did not return an array or returned an empty one, a row had no valid key, or the lists were rejected by the comparison. In such a round no trigger record is removed and no pending removal is released. The tag of an item that came back is still deleted as described above when the latest data themselves were accepted and only the current data were rejected. Before, an expired tag was released although your source could still have the item.
+  - The retake never removes the trigger record of an item that `funGetNew` returned in the same round. An expired tag whose trigger record is already gone is deleted.
+  - With `timeToleranceRemove` 0, the delete stage removes the trigger record first and the record of the full task second.
+  - The records are not compared in a round in which a list could not be read or was rejected, `funGetNew` returned no items, or `fdTagRemove` could not be listed (only with `timeToleranceRemove > 0`).
+  - An item that is the same in both lists and has neither records nor a tag is left as it is: it is data that you had before you started to use this package. It gets records when its data change.
+  - When the lists can not be compared, the `proc-compare` error is the only `error` event. Before, a second one (`proc-coreRetake`) could be reported in the same round.
+- **Migration**:
+  - Use separate record folders for each source. The records of a key that is in neither of your lists are removed, now also with `timeToleranceRemove` 0, so two sources that share the same folders would remove each other's records.
+  - If you read `fdTaskCpActualSrc` yourself, expect the value `(pending)`. Readers of `fdTaskCpSrc` need no change.
+  - If you compare the whole list of events, allow `restore-record`, `remove-record` and more `add-tag` and `release-tag` events with `event: 'proc-retake-remove'`.
+  - If `funAdd` or `funModify` changes the item that it receives, or your two lists give the fields of the same item in a different order, a record that is restored can differ from the one written after a successful call. The readers of `fdTaskCpSrc` can then receive one more change of that item.
+  - Records that an earlier release left behind are corrected in the first round, so removals that never ran are triggered (after `timeToleranceRemove`). An item whose change was missed by an earlier release has no mark; its records are corrected when its data change again.
+
+### The three folders must be separate
+Applies to the release after 1.0.104.
+
+- **Before**: two of `fdTagRemove`, `fdTaskCpActualSrc` and `fdTaskCpSrc` could be the same folder, or one could contain another. The two kinds of record then shared one file, or a record was handled as a tag.
+- **Now**: the promise returned by `WDataScheduler` rejects with `invalid working folders: they must not be the same or contain one another`, before any folder is created and before any of your functions is called.
+  - The real locations are compared: links (and junctions) are followed, a folder that does not exist yet is located by its nearest existing parent, and names that differ only by letter case are the same folder on a file system that ignores case.
+  - When a real location can not be read, the promise rejects with `invalid working folders: they must be paths whose real location can be read`. Neither message contains a path.
+  - With `timeToleranceRemove` 0, `fdTagRemove` is not used and is not part of this check.
+- **Migration**: give each of them its own folder, for example the defaults `./_tagRemove`, `./_taskCpActualSrc` and `./_taskCpSrc`. When the two record folders were the same, keep that folder as `fdTaskCpSrc` and give a new one for `fdTaskCpActualSrc`; its records are written in the next round.
+
+### A round no longer takes about one more second with `timeToleranceRemove > 0`
+Applies to the release after 1.0.104.
+
+- **Before**: the retake (the check of expired delete tags) ran beside the main stage and waited about one second before it looked at the tags, so every round took at least that long. When `timeToleranceRemove` was shorter than about 2 seconds, a tag written in a round could be released in the same round. A round that failed before its task records were opened emitted `end` only after more than three minutes.
+- **Now**: the retake runs right after the main stage, also when the main stage was canceled, and `end` is emitted after the retake. It releases nothing in a round without the latest data (see above).
+  - If you start the next round at a fixed interval after the previous one ends, there are more rounds in the same time.
+  - When `funGetNew` takes longer than about one second, an expired tag is now released after the main stage, not before it. The trigger record of an item that appears again in that round is therefore kept.
+  - Whether a tag has expired is decided with the time at which the round started, so the time that the main stage takes is not counted. A tag that expires while the main stage runs is released in the next round, and a tag written in a round is never released in the same round, however short `timeToleranceRemove` is.
+  - A round that fails before its task records are opened emits `end` at once.
+- **Migration**: nothing to change, unless your code or tests rely on the time a round takes, on the number of rounds, or on a release in the round that wrote the tag.
+
+### A delete tag left over from an earlier round no longer shortens the debounce
+Applies to the release after 1.0.104. Only with `timeToleranceRemove > 0`.
+
+- **Before**: a tag could stay after its item had appeared again (for example its deletion failed, or the process ended after the records were saved and before the tag was deleted). When the item was missing again later, the time in that old tag was used, so the trigger record could be released at once instead of after `timeToleranceRemove`.
+- **Now**: when an item is reported as removed while both its own tag and its record of the full task exist, the tag is written again with the current time before that record is removed, and an event with `msg: 'add-tag'` is emitted as for a new tag. When the write fails, the record is kept and the item fails with `failed to update task state`. A tag whose full-task record is already gone (a pending removal) keeps its time.
+- **Migration**: nothing to change.
+
+### Fixed messages for tag files that can not be read
+Applies to the release after 1.0.104. Only with `timeToleranceRemove > 0`.
+
+- **Before**: the `error` event of the retake had the message of the system or of the JSON parser, which could contain a part of the file content or the path. A tag file that starts with a byte order mark (BOM) could not be read and stayed forever.
+- **Now**: the messages are fixed and contain neither the content nor the path; the system error code is in `code`. One BOM at the start of a tag file is accepted.
+  - `invalid json in tag file`: the content is not JSON;
+  - `failed to read tag file`: the file can not be read;
+  - `failed to read tag folder`: `fdTagRemove` can not be listed.
+- **Migration**: compare with the messages above if you match the text of these errors. `invalid time in tag file` is unchanged.
+
+### `fdTagRemove` may be a link to a folder
+Applies to the release after 1.0.104. Only with `timeToleranceRemove > 0`.
+
+- **Before**: tags were written into the target of the link, but the retake refused to list a link, so it reported an error in every round and never released an expired tag.
+- **Now**: a link (or junction) to a folder works like the folder itself. A link without a target is still rejected.
+  - The folder is no longer checked a second time after it was created or found. When the system can not tell whether an existing `fdTagRemove` is a folder, the promise returned by `WDataScheduler` still rejects with `invalid fdTagRemove: can not be created or used as a folder`, but without `code`. When the system can not read the state of a folder that this call created, it rejects as described in "The three folders must be separate". Before, both cases were rejected with `code`.
+- **Migration**: nothing to change, unless you read the `code` of that rejection. Tags that have been waiting behind a link are released in the next round.
+
+### `error` events and records carry `code`
+Applies to the release after 1.0.104.
+
+- **Before**: `error` events (`change` with `type: 'error'`) and the records given to `srLog.error` had only the message of the original error.
+- **Now**: when the original error has a non-empty string `code` (for example `'ENOSPC'`), the event and the record have the same `code`, with credentials masked like the message. A numeric code is not included, and the `cause` of an error is not read. When `opt.keyId` is `'code'`, that field keeps the key value of the item. The entries of `failed` and the `warn` event are unchanged.
+- **Migration**: allow the extra field if you compare whole event objects.
+
+### Errors thrown by the console no longer affect the round
+Applies to the release after 1.0.104. Only with `useShowLog` (the default).
+
+- **Before**: when `console.log` itself threw while an error or the text of a canceled round was printed, the `error` event and the `srLog.error` record of that error were lost, the next stage could still run after `funAfterStart` had failed, and `msgCancel` was empty or had the text of a later reason, so a canceled round could look like a normal one.
+- **Now**: every console output is isolated. The events, the records, `msgCancel` and `end` are the same as with a working console.
+- **Migration**: nothing to change.
+
+### `funRemove` is not called while a tag of another letter case exists or the tag folder can not be listed
+Applies to the release after 1.0.104. Only with `timeToleranceRemove > 0`.
+
+- **Before**: `funRemove` was called first, and the item failed afterwards because a tag of another key differs only by letter case. Your current data then no longer had the item, so no later round found the difference and the trigger record stayed forever. The same could happen when `fdTagRemove` could not be listed or was gone.
+- **Now**: both cases are checked before `funRemove`. The item fails with `failed to update task state` without calling `funRemove`, and it is tried again in every round until the other tag is gone or the folder can be listed. The folder is listed once per round for this check, and items that have no tag yet are checked as well: while the folder can not be listed or is gone, all removed items of the round fail (`failed to read tag folder` in the `error` events), also those that could be processed before because only the listing failed. Items whose key is not a valid tag file name are not checked here and fail after `funRemove`, as before. A numeric key now finds its own tag (it is compared as text); before, its tag was taken as the tag of another key.
+- **Migration**: do not use keys that differ only in letter case. If you count the calls of `funRemove`, expect none for such an item.
+
+### A round is canceled while another round of the same process uses the same task record folders
+Applies to the release after 1.0.104.
+
+- **Before**: both rounds ran, so the same item could be processed twice and both rounds wrote the same records.
+- **Now**: the later round is canceled when its `fdTaskCpActualSrc` or `fdTaskCpSrc` is used by a round that has not ended. The promise returned by `WDataScheduler` still resolves, none of your functions is called, one `warn` event `{ event: 'cancel-stage-main', msg: 'another round is running with the same task record folders' }` is emitted (and given to `srLog.warn`), and `end` follows with empty results and the same text in `msgCancel`. Different spellings of a path and links to the same folder count as the same folder; sharing only `fdTagRemove` does not cancel a round. The next round can be started in the `end` listener.
+  - A function of yours that never finishes keeps its round open, so all later rounds in that process are canceled.
+  - Rounds in different processes are not detected.
+- **Migration**: give your functions their own time limit, use separate folders for separate tasks, and make sure that your schedule does not start the same task in two processes at once.
+
 ### Option values that are given but invalid are rejected
 Applies to the release after 1.0.103. Requires `wsemi` 1.9.121 or later.
 
@@ -180,7 +289,7 @@ The options are read with `getOptReader` of `wsemi`. Not giving an option (`unde
 Applies to the release after 1.0.103.
 
 - **Before**: when `fdTagRemove` could not be created or used as a folder (for example the path is an existing file), the construction succeeded and every tag operation failed later, item by item.
-- **Now**: the promise returned by `WDataScheduler` rejects with `invalid fdTagRemove: can not be created or used as a folder` (the system error code is set as `code`, the message has no path), in the same way as for `fdTaskCpActualSrc` and `fdTaskCpSrc`, and nothing is detected. Without `timeToleranceRemove`, `fdTagRemove` is not used and not checked.
+- **Now**: the promise returned by `WDataScheduler` rejects with `invalid fdTagRemove: can not be created or used as a folder` (a system error code, when there is one, is set as `code`; the message has no path), in the same way as for `fdTaskCpActualSrc` and `fdTaskCpSrc`, and nothing is detected. Without `timeToleranceRemove`, `fdTagRemove` is not used and not checked.
 - **Migration**: make sure `fdTagRemove` is a usable folder, or handle the rejection.
 
 ### The delete debounce writes the tag before the record is removed, and recovers an orphan trigger record
@@ -194,7 +303,7 @@ Applies to the release after 1.0.103. Only with `timeToleranceRemove > 0`.
 Applies to the release after 1.0.103. Only with `timeToleranceRemove > 0`.
 
 - **Before**: on Windows, the key `Abc` found the tag file `abc` of another key as its own (the file system resolves both names to the same file), so the tags of the two keys were read, written and deleted as one.
-- **Now**: the tag of a key exists only when the name listed in `fdTagRemove` equals the key as it is. In the add stage another-case tag is taken as "no tag of its own" (nothing is deleted). In the delete stage the item fails with `failed to update task state` (the `error` event carries `tag file of another key differs only by letter case`, without the key value), after `funRemove` has been called. A case-sensitive file system is not affected.
+- **Now**: the tag of a key exists only when the name listed in `fdTagRemove` equals the key as it is. In the add stage another-case tag is taken as "no tag of its own" (nothing is deleted). In the delete stage the item fails with `failed to update task state` (the `error` event carries `tag file of another key differs only by letter case`, without the key value), after `funRemove` has been called (in the release after 1.0.104, `funRemove` is no longer called in this case; see above). A case-sensitive file system is not affected.
 - **Migration**: do not use keys that differ only in letter case; rename or remove the tag file of the other key by hand.
 
 ### All listeners are called, and rejections of `async` listeners are caught
@@ -255,7 +364,7 @@ Applies to the release after 1.0.78.
 
 - **Before**: with `timeToleranceRemove > 0`, when one tag file in `fdTagRemove` could not be parsed (or read), the retake stopped at that tag in every round, so the pending removals of the tags after it were not executed. A tag whose `time` was missing or unreadable (for example `{}`) was never due and was not reported. When an item whose tag could not be parsed appeared again, releasing the tag failed.
 - **Now**: each tag is processed separately. A failed tag, including one whose `time` is missing or invalid (`msg: 'invalid time in tag file'`), records an `error` event `proc-coreRetake` (`{ event, [keyId], from: 'debounce', msg }`) and the other tags are processed. The failed tag file is kept as it is (not deleted or rewritten, and its removal is not executed), and it is reported again in every round. When the item appears again and `funAdd` succeeds, its tag file is deleted without being read.
-- **Migration**: fix or remove a broken tag file in `fdTagRemove`. `time` must have the form `YYYY-MM-DDTHH:mm:ss` followed by `Z` or `±HH:mm` (the form the package writes); other forms, such as a date only or a time with milliseconds, are now reported instead of being parsed. Rewriting the file as `{"time":"2000-01-01T00:00:00Z","hash":""}` lets the pending removal proceed; deleting it discards that pending removal (unless the item is reported as removed again).
+- **Migration**: fix or remove a broken tag file in `fdTagRemove`. `time` must have the form `YYYY-MM-DDTHH:mm:ss` followed by `Z` or `±HH:mm` (the form the package writes); other forms, such as a date only or a time with milliseconds, are now reported instead of being parsed. Rewriting the file as `{"time":"2000-01-01T00:00:00Z","hash":""}` lets the pending removal proceed; deleting it discards that pending removal (unless the item is reported as removed again; since the release after 1.0.103, a new tag is written in the next round when the item is in neither list, so deleting the file only starts the wait again).
 
 ### A failed item no longer cancels the round
 Applies to the release after 1.0.76.

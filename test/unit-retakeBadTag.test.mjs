@@ -8,7 +8,7 @@ import { dirsOf, hasTrigger, runRound } from './tools/runScheduler.mjs'
 
 //規格對應(R-04, 防抖補掃之單一tag失敗隔離):
 //  B1. 單一刪除tag處理失敗(內容不可解析, 或讀取失敗)不中止補掃, 其後之tag照常處理(釋放tag、移除觸發任務、發出release-tag與done)
-//  B2. 失敗之tag各記1筆type為error之change事件與srLog.error紀錄{ event: eventNameProcCoreRetake, [keyId], from: 'debounce', msg: 原錯誤訊息 }, 與壞tag之位置無關
+//  B2. 失敗之tag各記1筆type為error之change事件與srLog.error紀錄{ event: eventNameProcCoreRetake, [keyId], from: 'debounce', msg }, msg為固定詞彙(內容不可解析者'invalid json in tag file', 讀取失敗者'failed to read tag file'), 與壞tag之位置無關
 //  B3. 失敗之tag檔保留原內容(不刪除、不改寫), 其觸發任務不移除; 下輪再次回報
 //  B4. 紀錄通道(change監聽函數)拋錯不得使補掃中止, 亦不得使已釋放tag之觸發任務未移除
 //  B5. tag內容可解析但時間缺漏或無效(非YYYY-MM-DDTHH:mm:ss加Z或±HH:mm之字串)者比照失敗之tag: 記error事件(msg為固定詞彙'invalid time in tag file')、保留、續處理其他tag; 本套件所寫之tag與'Z'時區者有效
@@ -24,16 +24,8 @@ describe('retakeBadTag', function() {
     let timeOld = '2000-01-01T00:00:00+08:00'
     let txtValid = JSON.stringify({ time: timeOld, hash: '' })
 
-    //errOfParse, 內容不可解析時JSON.parse之原錯誤訊息
-    let errOfParse = (txt) => {
-        try {
-            JSON.parse(txt)
-        }
-        catch (err) {
-            return err.message
-        }
-        throw new Error('content must be unparsable')
-    }
+    //msgParse, 內容不可解析時之固定訊息
+    let msgParse = 'invalid json in tag file'
 
     //prepare, 建立已有刪除tag之狀態: 第1輪新增keep與ids, 第2輪刪除ids(各建刪除tag), 再依contents改寫tag檔(未列者改寫為過去時間之有效內容)
     let prepare = async (tag, ids, contents = {}, opt = {}) => {
@@ -88,7 +80,7 @@ describe('retakeBadTag', function() {
 
             //B2, 各壞tag恰1筆, 依掃描順序
             let rr = Object.keys(bad).map((id) => {
-                return { type: 'error', event: 'proc-coreRetake', id, from: 'debounce', msg: errOfParse(bad[id]) }
+                return { type: 'error', event: 'proc-coreRetake', id, from: 'debounce', msg: msgParse }
             })
             assert.strict.deepEqual(errorsOf(r), rr, `round ${round}: error events`)
             assert.strict.deepEqual(r.msLog.error, rr.map((v) => {
@@ -169,7 +161,7 @@ describe('retakeBadTag', function() {
         let s = await prepare('custom', ['k1', 'k2'], { k1: '{' }, { keyId: 'no', eventNameProcCoreRetake: 'my-retake-error' })
         let r = await s.retake()
 
-        assert.strict.deepEqual(errorsOf(r), [{ type: 'error', event: 'my-retake-error', no: 'k1', from: 'debounce', msg: errOfParse('{') }])
+        assert.strict.deepEqual(errorsOf(r), [{ type: 'error', event: 'my-retake-error', no: 'k1', from: 'debounce', msg: msgParse }])
         assert.strict.deepEqual(retakeMsgs(r, 'k2', 'no'), ['release-tag', 'done'])
 
     })
@@ -194,7 +186,7 @@ describe('retakeBadTag', function() {
             fs.readFileSync = ori
         }
 
-        assert.strict.deepEqual(errorsOf(r), [{ type: 'error', event: 'proc-coreRetake', id: 'k1', from: 'debounce', msg: 'mock read failure' }])
+        assert.strict.deepEqual(errorsOf(r), [{ type: 'error', event: 'proc-coreRetake', id: 'k1', from: 'debounce', msg: 'failed to read tag file' }])
         assert.strict.deepEqual(retakeMsgs(r, 'k2'), ['release-tag', 'done'])
         assert.ok(w.fsIsFile(`${s.fdTagRemove}/k1`) && hasTrigger(s.fd, 'k1'))
         assert.ok(!hasTrigger(s.fd, 'k2'))

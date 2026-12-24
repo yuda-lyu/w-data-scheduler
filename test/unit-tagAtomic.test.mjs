@@ -196,7 +196,8 @@ describe('tagAtomic', function() {
         assert.strict.deepEqual(brief(r).failed, [`add:${id}:${msgState}`])
         assert.strict.deepEqual(brief(r).errors, ['failed to delete tag file'])
         assert.strict.equal(fs.readFileSync(fpTagOf(fd), 'utf8'), before)
-        assert.strict.equal(await settle(fd), '111')
+        //其後兩份數據皆無該主鍵: 經收斂步驟與補掃收斂
+        assert.strict.equal(await settle(fd), '000')
     })
 
 })

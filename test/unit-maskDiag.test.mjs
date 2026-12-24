@@ -3,14 +3,14 @@ import path from 'path'
 import util from 'util'
 import w from 'wsemi'
 import assert from 'assert'
-import ot from 'dayjs'
 import corpus from 'wsemi/src/_diagCases.mjs'
 import { dirsOf, runRound } from './tools/runScheduler.mjs'
+import { withDateFail } from './tools/mockEnv.mjs'
 
 
 //規格對應(R-05, 診斷輸出之憑證遮罩; 依跨套件規格〈診斷輸出與遮罩〉D3: 只遮憑證):
 //  M1. 全部error事件(change事件與srLog.error)之msg遮憑證: 網址帳密、password與authorization等鍵值對、Bearer
-//  M2. useShowLog時輸出至console之錯誤值遮憑證, 保留錯誤類別; 不含憑證者原物件輸出
+//  M2. useShowLog時輸出至console之錯誤值遮憑證, 保留錯誤類別; 不含憑證者原物件輸出. 保留類別只及使用端函數所拋之錯誤: tag檔與tag資料夾之讀取失敗另造固定訊息之一般Error, 不輸出原錯誤
 //  M3. 事件結構不變(欄位與事件序列不因遮罩改變)
 //  M4. 各錯誤出口皆套用: funAfterStart、funGetNew、funGetCurrent、比對、funBeforeEnd、逐項funRemove/funAdd/funModify、coreDetect、補掃之逐tag與整體
 describe('maskDiag', function() {
@@ -43,6 +43,9 @@ describe('maskDiag', function() {
         assert.strict.equal(objs.length, n, `console errors of ${event}`)
         for (let o of objs) {
             assert.ok(o instanceof cls, 'console error keeps class')
+            if (cls === Error) {
+                assert.strict.equal(o.constructor, Error, 'console error must not be the original one')
+            }
             assert.strict.equal(o.message, msg)
         }
         assertNoLeak(r)
@@ -115,25 +118,9 @@ describe('maskDiag', function() {
         })
     }
 
-    it('coreDetect之錯誤(開始紀錄前之dayjs格式化拋出含憑證之錯誤): error事件、srLog.error與console皆遮罩', async function() {
-        //coreDetect於各階段try之外之第1次dayjs格式化(start紀錄之時間)拋錯, 使整體catch接住
-        let proto = Object.getPrototypeOf(ot())
-        let ori = proto.format
-        let n = 0
-        proto.format = function(...args) {
-            n++
-            if (n === 1) {
-                throw new TypeError(mkMsg('coreDetect'))
-            }
-            return ori.apply(this, args)
-        }
-        let r = null
-        try {
-            r = await run('coreDetect', {})
-        }
-        finally {
-            proto.format = ori
-        }
+    it('coreDetect之錯誤(建立紀錄前取現在時間拋出含憑證之錯誤): error事件、srLog.error與console皆遮罩', async function() {
+        //coreDetect於各階段try之外之第1次取現在時間拋錯, 使整體catch接住
+        let r = await withDateFail(new TypeError(mkMsg('coreDetect')), () => run('coreDetect', {}))
         assertSite(r, 'proc-coreDetect')
     })
 
@@ -168,24 +155,32 @@ describe('maskDiag', function() {
         }
     }
 
-    it('補掃逐tag之錯誤(讀取tag檔拋出含憑證之錯誤): error事件、srLog.error與console皆遮罩', async function() {
+    //assertFixed, 輸出為固定訊息之一般Error, 皆不含原錯誤、檔案內容與路徑
+    let assertFixed = (r, msg) => {
+        assertSite(r, 'proc-coreRetake', msg, Error)
+        let s = util.inspect([r.msChange, r.msLog, r.msConsole], { depth: 10 })
+        assert.ok(!s.includes('pwd') && !s.includes('postgres'), 'no original message')
+        assert.ok(!s.includes('tagRemove'), 'no path')
+    }
+
+    it('補掃逐tag之錯誤(讀取tag檔拋出含憑證之錯誤): error事件、srLog.error與console皆為固定訊息', async function() {
         let s = await mkTagState('retakeItem')
         let r = await patchFs('readFileSync', `${s.fdTagRemove}/k1`, new TypeError(mkMsg('retakeItem')), s.retake)
-        assertSite(r, 'proc-coreRetake')
+        assertFixed(r, 'failed to read tag file')
         assert.strict.equal(r.msChange.find((v) => v.type === 'error').id, 'k1')
     })
 
-    it('補掃逐tag之解析錯誤訊息帶入tag檔內容中之憑證: 遮罩', async function() {
+    it('補掃逐tag之解析錯誤(tag檔內容含憑證): error事件、srLog.error與console皆為固定訊息', async function() {
         let s = await mkTagState('retakeParse')
-        fs.writeFileSync(`${s.fdTagRemove}/k1`, 'x pwd=pw-p-1', 'utf8') //內容須短, V8之解析錯誤訊息才帶入完整內容
+        fs.writeFileSync(`${s.fdTagRemove}/k1`, 'x pwd=pw-p-1', 'utf8') //內容須短, V8之原解析錯誤訊息會帶入完整內容
         let r = await s.retake()
-        assertSite(r, 'proc-coreRetake', `Unexpected token 'x', "x pwd=***" is not valid JSON`, SyntaxError)
+        assertFixed(r, 'invalid json in tag file')
     })
 
-    it('補掃整體之錯誤(列舉刪除tag資料夾拋出含憑證之錯誤): error事件、srLog.error與console皆遮罩', async function() {
+    it('補掃整體之錯誤(列舉刪除tag資料夾拋出含憑證之錯誤): error事件、srLog.error與console皆為固定訊息', async function() {
         let s = await mkTagState('retakeAll')
         let r = await patchFs('readdirSync', s.fdTagRemove, new TypeError(mkMsg('retakeAll')), s.retake)
-        assertSite(r, 'proc-coreRetake')
+        assertFixed(r, 'failed to read tag folder')
         assert.strict.ok(!('id' in r.msChange.find((v) => v.type === 'error')), 'whole retake error carries no id')
     })
 

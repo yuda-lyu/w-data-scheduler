@@ -8,7 +8,7 @@ import { seed, round, brief, tagOld } from './tools/tagCell.mjs'
 //規格對應(R-09 7, 不分大小寫之檔案系統):
 //  C1. tag之有無以資料夾內之實際檔名與主鍵逐字相等判定, 不以路徑是否存在判定: 只差大小寫之他鍵tag(如主鍵a1與tag檔A1, 在Windows與預設之macOS上指向同一檔)不是自己之tag
 //  C2. 新增階段: 視為無自己之tag, 不釋放(他鍵之tag原樣保留, 內容不變)
-//  C3. 刪除階段: 該項失敗(failed to update task state), error事件為固定訊息'tag file of another key differs only by letter case'(不帶主鍵值), 不覆寫他鍵之tag, 不移除該項之完整任務與觸發任務
+//  C3. 刪除階段: 於呼叫funRemove之前判定, 不呼叫funRemove, 該項失敗(failed to update task state), error事件為固定訊息'tag file of another key differs only by letter case'(不帶主鍵值), 不覆寫他鍵之tag, 不移除該項之完整任務與觸發任務
 //  C4. 補掃補寫tag: 該位置已有他鍵之tag者不補寫
 //  C5. 區分大小寫之檔案系統之行為不變(路徑存在即實際檔名相同; 本機為不分大小寫者無法直接驗, 僅驗同大小寫之行為不變)
 //  本檔之C1至C4僅於不分大小寫之檔案系統(以本機實測判定)執行
@@ -62,12 +62,12 @@ describe('tagCase', function() {
         })
 
         //C3
-        it('刪除階段: 只差大小寫之他鍵tag存在時該項失敗(固定訊息, 不帶主鍵值), 他鍵tag與該項之任務狀態原樣', async function() {
+        it('刪除階段: 只差大小寫之他鍵tag存在時不呼叫funRemove, 該項失敗(固定訊息, 不帶主鍵值), 他鍵tag與該項之任務狀態原樣', async function() {
             let fd = newCase('del-conflict')
             let before = seedKeys(fd)
             let called = []
             let r = await round(fd, 'del', { funRemove: async(v) => called.push(v.id) }, 'a1')
-            assert.strict.deepEqual(called, ['a1'])
+            assert.strict.deepEqual(called, [])
             assert.strict.deepEqual(brief(r).failed, [`remove:a1:${msgState}`])
             assert.strict.deepEqual(brief(r).success.remove, [])
             assert.strict.deepEqual(brief(r).errors, [msgConflict])

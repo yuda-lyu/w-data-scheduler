@@ -7,7 +7,7 @@ import { keyCell as id, seed, dataOf, round, failOn, isTagFile, isActualRecord }
 
 
 //規格對應(R-04, R-11; 使用端#刪除防抖): 刪除階段之任務狀態更新與診斷輸出, 變異驗證所補
-//  D1. 未啟用防抖(timeToleranceRemove未給或為0): 刪除項之完整任務與觸發任務之紀錄皆移除, 不寫tag
+//  D1. 未啟用防抖(timeToleranceRemove未給或為0): 先移除觸發任務之紀錄後移除完整任務之紀錄, 不寫tag; 移除完整任務失敗者該項失敗, 完整任務仍在而下輪再試
 //  D2. 啟用防抖, 移除完整任務失敗且回復(刪除本次新建之tag)亦失敗: 原錯誤另記1筆error紀錄(事件名為刪除階段之事件、帶主鍵); useShowLog為true時以console輸出原錯誤(移除完整任務之錯誤), 為false時不輸出
 describe('delStage', function() {
 
@@ -47,6 +47,27 @@ describe('delStage', function() {
         assert.strict.equal(rec.actual.get(id), '')
         assert.strict.equal(rec.trigger.get(id), '')
         assert.strict.deepEqual(fs.readdirSync(dirsOf(fd).fdTagRemove), [])
+    })
+
+    it('刪除階段未啟用防抖而移除完整任務失敗: 觸發任務已移除, 該項失敗; 下輪再試而兩紀錄皆移除', async function() {
+        let fd = newCase('plainFail')
+        seed(fd, '011')
+        let opt = { ...dataOf('del'), funRemove: async() => {} }
+        let restore = failOn('renameSync', isActualRecord(fd), 'ENOSPC')
+        let r = null
+        try {
+            r = await runRound(fd, opt)
+        }
+        finally {
+            restore()
+        }
+        let recs = () => {
+            let rec = recordsOf(fd)
+            return [rec.actual.get(id) !== '', rec.trigger.get(id) !== '']
+        }
+        assert.strict.deepEqual([r.endArg.success.remove, r.endArg.failed.map((v) => v.msg), recs()], [[], ['failed to update task state'], [true, false]])
+        r = await runRound(fd, opt)
+        assert.strict.deepEqual([r.endArg.success.remove, r.endArg.failed, recs()], [[id], [], [false, false]])
     })
 
     //D2

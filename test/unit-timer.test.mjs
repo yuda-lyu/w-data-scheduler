@@ -1,3 +1,4 @@
+import isEqual from 'lodash-es/isEqual.js'
 import w from 'wsemi'
 import assert from 'assert'
 import WDataScheduler from '../src/WDataScheduler.mjs'
@@ -9,7 +10,8 @@ describe('timer', function() {
 
         let pmm = w.genPm()
 
-        let ms = []
+        //rounds, 各輪之事件, 於該輪end時整輪推入
+        let rounds = []
 
         //fdTagRemove
         let fdTagRemove = './_timer_tagRemove'
@@ -153,7 +155,7 @@ describe('timer', function() {
             },
             {
                 stage: '2.add',
-                delay: 2000,
+                delay: 2500, //使其後各階段之切換時刻落在兩次觸發(間隔1000)之正中間, 否則兩者同時刻而先後不定
                 items: items2,
             },
             {
@@ -194,6 +196,9 @@ describe('timer', function() {
         let run = async() => {
             //console.log('running...')
             let pm = w.genPm()
+
+            //evs, 本輪之事件
+            let evs = []
 
             //funGetNew
             let funGetNew = async() => {
@@ -255,11 +260,12 @@ describe('timer', function() {
                 ])) {
                     return
                 }
-                ms.push({ stage, ...msg, })
+                evs.push({ stage, ...msg, })
                 //console.log('change', msg)
             })
             ev.on('end', () => {
                 //console.log('run end')
+                rounds.push(evs)
                 pm.resolve()
             })
 
@@ -299,204 +305,129 @@ describe('timer', function() {
                 w.fsDeleteFolder(fdTaskCpActualSrc)
                 w.fsDeleteFolder(fdTaskCpSrc)
 
-                // console.log('ms', ms)
-                pmm.resolve(ms)
+                // console.log('rounds', rounds)
+                pmm.resolve(rounds)
             }
         }, 1000)
 
         return pmm
     }
-    let ms = [
-        { stage: '1.ini', event: 'proc-callfun-getNew', msg: 'start...' },
-        { stage: '1.ini', event: 'proc-callfun-getNew', num: 1, msg: 'done' },
-        {
-            stage: '1.ini',
-            event: 'proc-add-callfun-add',
-            id: '114115',
-            msg: 'start...'
-        },
-        {
-            stage: '1.ini',
-            event: 'proc-add-callfun-add',
-            id: '114115',
-            msg: 'done'
-        },
-        { stage: '1.ini', event: 'end', msg: 'done' },
-        { stage: '2.add', event: 'proc-callfun-getNew', msg: 'start...' },
-        { stage: '2.add', event: 'proc-callfun-getNew', num: 2, msg: 'done' },
-        {
-            stage: '2.add',
-            event: 'proc-add-callfun-add',
-            id: '114116',
-            msg: 'start...'
-        },
-        {
-            stage: '2.add',
-            event: 'proc-add-callfun-add',
-            id: '114116',
-            msg: 'done'
-        },
-        { stage: '2.add', event: 'end', msg: 'done' },
-        { stage: '3.modify', event: 'proc-callfun-getNew', msg: 'start...' },
-        {
-            stage: '3.modify',
-            event: 'proc-callfun-getNew',
-            num: 2,
-            msg: 'done'
-        },
-        {
-            stage: '3.modify',
-            event: 'proc-diff-callfun-modify',
-            id: '114116',
-            msg: 'start...'
-        },
-        {
-            stage: '3.modify',
-            event: 'proc-diff-callfun-modify',
-            id: '114116',
-            msg: 'done'
-        },
-        { stage: '3.modify', event: 'end', msg: 'done' },
-        { stage: '4.remove', event: 'proc-callfun-getNew', msg: 'start...' },
-        {
-            stage: '4.remove',
-            event: 'proc-callfun-getNew',
-            num: 1,
-            msg: 'done'
-        },
-        {
-            stage: '4.remove',
-            event: 'proc-remove-callfun-remove',
-            id: '114116',
-            msg: 'start...'
-        },
-        {
-            stage: '4.remove',
-            event: 'proc-remove-callfun-remove',
-            id: '114116',
-            msg: 'add-tag'
-        },
-        { stage: '4.remove', event: 'end', msg: 'done' },
-        { stage: '5.add', event: 'proc-callfun-getNew', msg: 'start...' },
-        { stage: '5.add', event: 'proc-callfun-getNew', num: 2, msg: 'done' },
-        {
-            stage: '5.add',
-            event: 'proc-add-callfun-add',
-            id: '114116',
-            msg: 'start...'
-        },
-        {
-            stage: '5.add',
-            event: 'proc-add-callfun-add',
-            id: '114116',
-            msg: 'release-tag'
-        },
-        {
-            stage: '5.add',
-            event: 'proc-add-callfun-add',
-            id: '114116',
-            msg: 'done'
-        },
-        { stage: '5.add', event: 'end', msg: 'done' },
-        { stage: '6.remove', event: 'proc-callfun-getNew', msg: 'start...' },
-        {
-            stage: '6.remove',
-            event: 'proc-callfun-getNew',
-            num: 1,
-            msg: 'done'
-        },
-        {
-            stage: '6.remove',
-            event: 'proc-remove-callfun-remove',
-            id: '114116',
-            msg: 'start...'
-        },
-        {
-            stage: '6.remove',
-            event: 'proc-remove-callfun-remove',
-            id: '114116',
-            msg: 'add-tag'
-        },
-        { stage: '6.remove', event: 'end', msg: 'done' },
-        { stage: '6.remove', event: 'proc-callfun-getNew', msg: 'start...' },
-        {
-            stage: '6.remove',
-            event: 'proc-callfun-getNew',
-            num: 1,
-            msg: 'done'
-        },
-        {
-            stage: '6.remove',
-            event: 'cancel-stage-main',
-            msg: 'no difference'
-        },
-        { stage: '6.remove', event: 'end', msg: 'done' },
-        { stage: '6.remove', event: 'proc-callfun-getNew', msg: 'start...' },
-        {
-            stage: '6.remove',
-            event: 'proc-callfun-getNew',
-            num: 1,
-            msg: 'done'
-        },
-        {
-            stage: '6.remove',
-            event: 'cancel-stage-main',
-            msg: 'no difference'
-        },
-        { stage: '6.remove', event: 'end', msg: 'done' },
-        {
-            stage: '7.eff-add',
-            event: 'proc-retake-remove',
-            id: '114116',
-            from: 'debounce',
-            msg: 'release-tag'
-        },
-        {
-            stage: '7.eff-add',
-            event: 'proc-retake-remove',
-            id: '114116',
-            from: 'debounce',
-            msg: 'done'
-        },
-        { stage: '7.eff-add', event: 'proc-callfun-getNew', msg: 'start...' },
-        {
-            stage: '7.eff-add',
-            event: 'proc-callfun-getNew',
-            num: 2,
-            msg: 'done'
-        },
-        {
-            stage: '7.eff-add',
-            event: 'proc-add-callfun-add',
-            id: '114116',
-            msg: 'start...'
-        },
-        {
-            stage: '7.eff-add',
-            event: 'proc-add-callfun-add',
-            id: '114116',
-            msg: 'done'
-        },
-        { stage: '7.eff-add', event: 'end', msg: 'done' },
-        { stage: '7.eff-add', event: 'proc-callfun-getNew', msg: 'start...' },
-        {
-            stage: '7.eff-add',
-            event: 'proc-callfun-getNew',
-            num: 2,
-            msg: 'done'
-        },
-        {
-            stage: '7.eff-add',
-            event: 'cancel-stage-main',
-            msg: 'no difference'
-        },
-        { stage: '7.eff-add', event: 'end', msg: 'done' }
+    //isIdle, 是否恰為無差異之輪: 階段名稱與筆數以外恰等於取數據、無差異取消與end共4筆, 多一筆或少一筆皆不是(如補掃有釋放tag之輪)
+    let isIdle = (evs) => {
+        let rr = [
+            { event: 'proc-callfun-getNew', msg: 'start...' },
+            { event: 'proc-callfun-getNew', msg: 'done' },
+            { event: 'cancel-stage-main', msg: 'no difference' },
+            { event: 'end', msg: 'done' },
+        ]
+        let vs = evs.map((v) => {
+            let r = { ...v }
+            delete r.stage
+            delete r.num
+            return r
+        })
+        return isEqual(vs, rr)
+    }
+
+    //roundsExp, 移除無差異之輪後之各輪事件; 無差異之輪數隨每輪耗時而異, 不列入比對
+    let roundsExp = [
+        [ //第1階段: 新增114115
+            { stage: '1.ini', event: 'proc-callfun-getNew', msg: 'start...' },
+            { stage: '1.ini', event: 'proc-callfun-getNew', num: 1, msg: 'done' },
+            { stage: '1.ini', event: 'proc-add-callfun-add', id: '114115', msg: 'start...' },
+            { stage: '1.ini', event: 'proc-add-callfun-add', id: '114115', msg: 'done' },
+            { stage: '1.ini', event: 'end', msg: 'done' },
+        ],
+        [ //第2階段: 新增114116
+            { stage: '2.add', event: 'proc-callfun-getNew', msg: 'start...' },
+            { stage: '2.add', event: 'proc-callfun-getNew', num: 2, msg: 'done' },
+            { stage: '2.add', event: 'proc-add-callfun-add', id: '114116', msg: 'start...' },
+            { stage: '2.add', event: 'proc-add-callfun-add', id: '114116', msg: 'done' },
+            { stage: '2.add', event: 'end', msg: 'done' },
+        ],
+        [ //第3階段: 變更114116
+            { stage: '3.modify', event: 'proc-callfun-getNew', msg: 'start...' },
+            { stage: '3.modify', event: 'proc-callfun-getNew', num: 2, msg: 'done' },
+            { stage: '3.modify', event: 'proc-diff-callfun-modify', id: '114116', msg: 'start...' },
+            { stage: '3.modify', event: 'proc-diff-callfun-modify', id: '114116', msg: 'done' },
+            { stage: '3.modify', event: 'end', msg: 'done' },
+        ],
+        [ //第4階段: 刪除114116, 寫入tag
+            { stage: '4.remove', event: 'proc-callfun-getNew', msg: 'start...' },
+            { stage: '4.remove', event: 'proc-callfun-getNew', num: 1, msg: 'done' },
+            {
+                stage: '4.remove',
+                event: 'proc-remove-callfun-remove',
+                id: '114116',
+                msg: 'start...',
+            },
+            {
+                stage: '4.remove',
+                event: 'proc-remove-callfun-remove',
+                id: '114116',
+                msg: 'add-tag',
+            },
+            { stage: '4.remove', event: 'end', msg: 'done' },
+        ],
+        [ //第5階段: 114116於容許時間內再現, 釋放tag
+            { stage: '5.add', event: 'proc-callfun-getNew', msg: 'start...' },
+            { stage: '5.add', event: 'proc-callfun-getNew', num: 2, msg: 'done' },
+            { stage: '5.add', event: 'proc-add-callfun-add', id: '114116', msg: 'start...' },
+            { stage: '5.add', event: 'proc-add-callfun-add', id: '114116', msg: 'release-tag' },
+            { stage: '5.add', event: 'proc-add-callfun-add', id: '114116', msg: 'done' },
+            { stage: '5.add', event: 'end', msg: 'done' },
+        ],
+        [ //第6階段: 再次刪除114116, 寫入tag
+            { stage: '6.remove', event: 'proc-callfun-getNew', msg: 'start...' },
+            { stage: '6.remove', event: 'proc-callfun-getNew', num: 1, msg: 'done' },
+            {
+                stage: '6.remove',
+                event: 'proc-remove-callfun-remove',
+                id: '114116',
+                msg: 'start...',
+            },
+            {
+                stage: '6.remove',
+                event: 'proc-remove-callfun-remove',
+                id: '114116',
+                msg: 'add-tag',
+            },
+            { stage: '6.remove', event: 'end', msg: 'done' },
+        ],
+        [ //第6階段: 主階段無差異, 其後補掃遇tag到期而釋放
+            { stage: '6.remove', event: 'proc-callfun-getNew', msg: 'start...' },
+            { stage: '6.remove', event: 'proc-callfun-getNew', num: 1, msg: 'done' },
+            { stage: '6.remove', event: 'cancel-stage-main', msg: 'no difference' },
+            { stage: '6.remove', event: 'end', msg: 'done' },
+            {
+                stage: '6.remove',
+                event: 'proc-retake-remove',
+                id: '114116',
+                from: 'debounce',
+                msg: 'release-tag',
+            },
+            {
+                stage: '6.remove',
+                event: 'proc-retake-remove',
+                id: '114116',
+                from: 'debounce',
+                msg: 'done',
+            },
+        ],
+        [ //第7階段: 釋放後再新增114116
+            { stage: '7.eff-add', event: 'proc-callfun-getNew', msg: 'start...' },
+            { stage: '7.eff-add', event: 'proc-callfun-getNew', num: 2, msg: 'done' },
+            { stage: '7.eff-add', event: 'proc-add-callfun-add', id: '114116', msg: 'start...' },
+            { stage: '7.eff-add', event: 'proc-add-callfun-add', id: '114116', msg: 'done' },
+            { stage: '7.eff-add', event: 'end', msg: 'done' },
+        ],
     ]
 
     it('test timer', async () => {
-        let r = await test()
-        let rr = ms
-        assert.strict.deepEqual(r, rr)
+        let rounds = await test()
+        let kept = rounds.filter((evs) => !isIdle(evs))
+        assert.ok(rounds.length - kept.length > 0, 'at least one round without difference is expected')
+        assert.strict.deepEqual(kept, roundsExp)
     })
 
 })

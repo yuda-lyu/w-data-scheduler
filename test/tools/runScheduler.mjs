@@ -39,6 +39,53 @@ let rmTime = (v) => {
 }
 
 
+//startRound, 起一輪而不等待end, 供重疊執行、end之有無與時間欄位之案; 不更動console
+//回傳之各陣列隨其後之事件增長: msChange(change事件, 去除執行時間欄位)、msRaw(change事件原樣)、msLog(srLog紀錄)、ends(各次end之結果)、msOrder(change與end事件之先後, 各為'change:<event>'或'end'); waitEnd(ms)等待end至多ms毫秒, 回傳是否已結束
+export let startRound = async (fd, opt = {}) => {
+
+    let msChange = []
+    let msRaw = []
+    let msLog = { info: [], warn: [], error: [] }
+    let ends = []
+    let msOrder = []
+    let srLog = {}
+    for (let level of Object.keys(msLog)) {
+        srLog[level] = (v) => {
+            msLog[level].push(rmTime(v))
+        }
+    }
+
+    w.fsCreateFolder(fd)
+
+    let pm = w.genPm()
+    let ev = await WDataScheduler({ ...dirsOf(fd), srLog, useShowLog: false, ...opt })
+    ev.on('change', (msg) => {
+        msOrder.push(`change:${msg.event}`)
+        msRaw.push({ ...msg })
+        msChange.push(rmTime(msg))
+    })
+    ev.on('end', (r) => {
+        msOrder.push('end')
+        ends.push(r)
+        pm.resolve()
+    })
+
+    let waitEnd = async (ms = 10000) => {
+        let t = null
+        let pmLate = new Promise((resolve) => {
+            t = setTimeout(() => {
+                resolve(false)
+            }, ms)
+        })
+        let b = await Promise.race([pm.then(() => true), pmLate])
+        clearTimeout(t)
+        return b
+    }
+
+    return { ev, msChange, msRaw, msLog, ends, msOrder, waitEnd }
+}
+
+
 //runRound, 執行一輪偵測, 以end事件同步(不以延時); 回傳change事件、srLog紀錄、console.log引數與end結果
 //o.onChange為追加之change監聽函數(排在紀錄用監聽函數之後)
 export let runRound = async (fd, opt = {}, o = {}) => {

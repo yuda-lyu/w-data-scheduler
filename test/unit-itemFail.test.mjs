@@ -4,19 +4,20 @@ import w from 'wsemi'
 import assert from 'assert'
 import fsTaskCp from 'wsemi/src/fsTaskCp.mjs'
 import WDataScheduler from '../src/WDataScheduler.mjs'
+import { pending } from './tools/tagCell.mjs'
 
 
 //規格對應(R-03, 逐項處理之失敗隔離):
 //  I1. funRemove、funAdd、funModify任一項失敗(同步拋錯、回傳之Promise被reject, 或其後任務狀態更新失敗)不中止本輪, 其餘項(同階段與其後階段)照常處理, 不發出cancel-stage-main與cancel-stage-beforeEnd
-//  I2. 各失敗項發出1筆type為error之change事件與srLog.error紀錄{ event, [keyId], msg: 原錯誤訊息 }, 不發出該項之done
+//  I2. 各失敗項發出1筆type為error之change事件與srLog.error紀錄{ event, [keyId], msg: 原錯誤訊息 }(錯誤有字串代碼者另有code), 不發出該項之done
 //  I3. 本輪有失敗項時, 逐項處理結束後發出1筆type為warn之fail-items-stage-main事件{ numFail, items, msg: 'some items failed' }, 全部成功時不發
 //  I4. funBeforeEnd收到結果物件{ success: { add, modify, remove }, failed: [{ id, mode, event, msg }], msgCancel }, end事件之監聽函數收到同內容, 兩者為各自獨立之副本
-//  I5. success只列處理成功之項, 失敗項之任務狀態不記錄; 下輪(使用端僅依success更新既有數據)失敗項仍比對出差異而重試, 修好後成功
+//  I5. success只列處理成功之項; 新增與變更之失敗項不記錄觸發任務, 完整任務紀錄為處理前所寫之註記值; 下輪(使用端僅依success更新既有數據)失敗項仍比對出差異而重試, 修好後成功
 //  I6. 結果與warn事件之msg為固定詞彙('funAdd failed'、'funModify failed'、'funRemove failed'、'failed to update task state'), 不含原錯誤訊息
 //  I7. 紀錄與輸出通道(srLog.info/warn/error、change監聽函數、console.log)同步拋錯不影響各項之結果與其餘項
 //  I8. 階段層級之錯誤(funAfterStart、funGetNew、funGetCurrent、比對)與無數據、無差異維持取消本輪: success與failed皆空, msgCancel為取消訊息; 完成逐項處理者msgCancel為空字串
 //  I9. 未提供funAdd等函數時該項視為成功
-//  I10. 任務狀態紀錄(fdTaskCpActualSrc、fdTaskCpSrc)之讀取、解析或寫入失敗(fsTaskCp拋錯)使該項列failed('failed to update task state'), error事件msg為其固定訊息, 該項不列success, 其餘項照常
+//  I10. 使用端函數成功後, 任務狀態紀錄(fdTaskCpActualSrc、fdTaskCpSrc)之讀取、解析或寫入失敗(fsTaskCp拋錯)使該項列failed('failed to update task state'), error事件msg為其固定訊息, 該項不列success, 其餘項照常; 處理前之註記即寫不出者不呼叫使用端函數, 見unit-pending
 describe('itemFail', function() {
 
     this.timeout(30000)
@@ -100,7 +101,7 @@ describe('itemFail', function() {
         let msConsole = []
         let before = []
 
-        //restore, 前一次onCall所設狀況之還原函數(於下一次呼叫或本輪結束時執行)
+        //restore, 前一次onCall所設狀況之還原函數(於該項之error事件、下一次呼叫或本輪結束時執行)
         let restore = null
         let doRestore = () => {
             if (restore) {
@@ -210,6 +211,9 @@ describe('itemFail', function() {
             let ev = await WDataScheduler(optDS)
             ev.on('change', (msg) => {
                 msChange.push(structuredClone(msg))
+                if (msg.type === 'error') {
+                    doRestore()
+                }
             })
             if (o.onChange) {
                 ev.on('change', o.onChange)
@@ -228,14 +232,14 @@ describe('itemFail', function() {
             doRestore()
         }
 
-        //state, 任務狀態紀錄(僅成功處理者應被記錄)
+        //state, 任務狀態紀錄: 完整任務為註記值者回傳'pending', 其餘回傳有無記錄
         let otkActual = fsTaskCp(fdTaskCpActualSrc, fdTaskCpActualSrc).buildSrc()
         let otk = fsTaskCp(fdTaskCpSrc, fdTaskCpSrc).buildSrc()
         let has = (o2, id) => {
             return o2.get(id) !== ''
         }
         let state = {
-            actual: (id) => has(otkActual, id),
+            actual: (id) => otkActual.get(id) === pending ? 'pending' : has(otkActual, id),
             trigger: (id) => has(otk, id),
         }
 
@@ -323,11 +327,11 @@ describe('itemFail', function() {
                 let kind = ['sync', 'reject', 'sync'][pos]
                 let r = await run({ tag: `p_${mode}_${pos}`, fail: { [mode]: { [id]: kind } } })
                 assertIsolated(r, [recOf(mode, id)], [`secret-${mode}-${id}`])
-                //I5, 失敗項之任務狀態未記錄, 成功項已記錄(remove自始未記錄, 故僅驗add與modify)
+                //I5, 失敗項之觸發任務未記錄、完整任務為註記值, 成功項已記錄(remove自始未記錄, 故僅驗add與modify)
                 for (let m of ['add', 'modify']) {
                     for (let x of ids[m]) {
                         let ok = !(m === mode && x === id)
-                        assert.strict.deepEqual([x, r.state.actual(x), r.state.trigger(x)], [x, ok, ok])
+                        assert.strict.deepEqual([x, r.state.actual(x), r.state.trigger(x)], [x, ok || 'pending', ok])
                     }
                 }
             })
@@ -390,7 +394,7 @@ describe('itemFail', function() {
         assertIsolated(r, failed, raws)
         assert.strict.deepEqual(r.endArg.success, { add: [], modify: [], remove: [] })
         for (let id of [...ids.add, ...ids.modify]) {
-            assert.strict.deepEqual([id, r.state.actual(id), r.state.trigger(id)], [id, false, false])
+            assert.strict.deepEqual([id, r.state.actual(id), r.state.trigger(id)], [id, 'pending', false])
         }
     })
 
@@ -450,7 +454,7 @@ describe('itemFail', function() {
             assert.strict.deepEqual(itemErrors(r).map((v) => [v.event, v.id]), [[evByMode[mode], id]])
             assert.ok(itemErrors(r)[0].msg.includes('BigInt'), 'error event keeps the original message')
             assert.strict.deepEqual(r.msChange.filter((v) => v.event === evSum).map((v) => v.items), [failed])
-            assert.strict.deepEqual([r.state.actual(id), r.state.trigger(id)], [false, false])
+            assert.strict.deepEqual([r.state.actual(id), r.state.trigger(id)], ['pending', false])
             assert.strict.deepEqual(r.msChange.filter((v) => String(v.event).startsWith('cancel-')), [])
         })
     }
@@ -490,6 +494,13 @@ describe('itemFail', function() {
         write: 'failed to write task record',
     }
 
+    //codeRecord, 錯誤帶有系統錯誤碼者, 事件與紀錄另有code
+    let codeRecord = {
+        read: { code: 'EPERM' },
+        corrupt: {},
+        write: { code: 'ENOSPC' },
+    }
+
     for (let [mode, id] of [['remove', 'r2'], ['add', 'a2'], ['modify', 'm2']]) {
         for (let which of ['fdTaskCpActualSrc', 'fdTaskCpSrc']) {
             for (let kind of ['read', 'corrupt', 'write']) {
@@ -506,10 +517,10 @@ describe('itemFail', function() {
                     let failed = [recOf(mode, id, msgState)]
                     assert.strict.deepEqual(r.endArg, expectResult(failed))
                     assert.strict.deepEqual(r.before, [expectResult(failed)])
-                    assert.strict.deepEqual(itemErrors(r), [{ type: 'error', event: evByMode[mode], id, msg: msgRecord[kind] }])
+                    assert.strict.deepEqual(itemErrors(r), [{ type: 'error', event: evByMode[mode], id, ...codeRecord[kind], msg: msgRecord[kind] }])
                     assert.ok(!r.msChange.some((v) => v.event === evByMode[mode] && v.id === id && v.msg === 'done'))
                     assert.strict.deepEqual(r.msChange.filter((v) => String(v.event).startsWith('cancel-')), [])
-                    //I5, 其餘新增與變更項照常記錄; 失敗項於失敗之紀錄不記錄
+                    //I5, 其餘新增與變更項照常記錄; 失敗項之完整任務為註記值, 觸發任務僅於其寫入成功者記錄(先觸發任務後完整任務)
                     for (let m of ['add', 'modify']) {
                         for (let x of ids[m]) {
                             if (!(m === mode && x === id)) {
@@ -518,7 +529,7 @@ describe('itemFail', function() {
                         }
                     }
                     if (mode !== 'remove') {
-                        assert.strict.equal(r.state[which === 'fdTaskCpActualSrc' ? 'actual' : 'trigger'](id), false)
+                        assert.strict.deepEqual([r.state.actual(id), r.state.trigger(id)], ['pending', which === 'fdTaskCpActualSrc'])
                     }
                 })
             }
@@ -671,7 +682,7 @@ describe('itemFail', function() {
         let r2 = await round({ add: { a2: 'reject' } })
         assert.strict.deepEqual(r2.calls, ['remove:r2', 'add:a2', 'modify:m2'])
         assert.strict.deepEqual(r2.endArg, { success: { add: [], modify: ['m2'], remove: ['r2'] }, failed: [recOf('add', 'a2')], msgCancel: '' })
-        assert.strict.deepEqual(r2.state.actual('a2'), false)
+        assert.strict.deepEqual([r2.state.actual('a2'), r2.state.trigger('a2')], ['pending', false])
 
         //第3輪: a2修好
         let r3 = await round({})

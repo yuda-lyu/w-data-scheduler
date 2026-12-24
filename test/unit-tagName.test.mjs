@@ -3,6 +3,7 @@ import path from 'path'
 import w from 'wsemi'
 import assert from 'assert'
 import { dirsOf, recordsOf, runRound } from './tools/runScheduler.mjs'
+import { pending } from './tools/tagCell.mjs'
 
 
 //規格對應(R-09, 刪除tag之檔名檢查; 啟用刪除防抖timeToleranceRemove>0時主鍵值用作tag檔名):
@@ -304,7 +305,7 @@ describe('tagName', function() {
         })
     }
 
-    it('主鍵值於funRemove、funAdd內改為不合者: 該項失敗(仍以原主鍵值列出), 任務狀態不更新', async function() {
+    it('主鍵值於funRemove、funAdd內改為不合者: 該項失敗(仍以原主鍵值列出), 任務狀態不更新(新增者之完整任務為呼叫funAdd前之註記值)', async function() {
         let fd = newCase('rekeyBefore')
         seed(fd, ['k'])
         let change = async (v) => {
@@ -315,7 +316,7 @@ describe('tagName', function() {
         assert.strict.deepEqual([recOf(fd, 'k'), recOf(fd, '../x')], [['seed', 'seed'], ['', '']])
         let r2 = await runAdd(fd, ['n'], { funAdd: change })
         assert.strict.deepEqual(r2.endArg.failed, failedOf('add', evAdd, ['n']))
-        assert.strict.deepEqual([recOf(fd, 'n'), recOf(fd, '../x')], [['', ''], ['', '']])
+        assert.strict.deepEqual([recOf(fd, 'n'), recOf(fd, '../x')], [[pending, ''], ['', '']])
         assertOutside(fd)
     })
 
@@ -423,8 +424,10 @@ describe('tagName', function() {
         }
         let fd = path.resolve(newCase('driveRel'))
         let dirs = dirsOf(fd)
+        //工作目錄(即tag資料夾)為另一子夾, 與兩個紀錄資料夾互相獨立
+        w.fsCreateFolder(dirs.fdTagRemove)
         let cwdOri = process.cwd()
-        process.chdir(fd)
+        process.chdir(dirs.fdTagRemove)
         try {
             let opt = { fdTagRemove: drive, fdTaskCpActualSrc: dirs.fdTaskCpActualSrc, fdTaskCpSrc: dirs.fdTaskCpSrc }
             let r = await runDel(fd, ['Windows'], opt)

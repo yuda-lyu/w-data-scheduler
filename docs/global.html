@@ -141,20 +141,26 @@
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>基於檔案之數據變更驅動任務建構器</p>
-<p>每輪依序取得最新數據與既有數據、比對差異，再逐項呼叫funRemove、funAdd、funModify。逐項處理中任一項失敗（函數同步拋錯、回傳之Promise被reject，或函數成功而其後任務狀態更新失敗）不中止本輪：其餘項照常處理，該項記錄error事件並列入本輪結果之failed，逐項處理結束後另發出1筆warn事件fail-items-stage-main。失敗項之任務狀態不更新，只要funGetCurrent未將其視為已完成，下輪仍比對出差異而重試，故funRemove、funAdd、funModify須可重複執行。取清單與比對階段（funAfterStart、funGetNew、funGetCurrent、比對）之錯誤則取消本輪，不進入逐項處理</p>
-<p>任務狀態紀錄(fdTaskCpActualSrc、fdTaskCpSrc)以wsemi之fsTaskCp讀寫：資料夾無法建立或使用者(如該位置已是檔案)，本函數回傳之Promise於建構時即reject(Error訊息為'invalid fdTaskCpActualSrc: can not be created or used as a folder'或'invalid fdTaskCpSrc: can not be created or used as a folder'，系統錯誤碼設於code，不帶路徑)，不進行偵測；其後紀錄讀取、解析或寫入失敗者，逐項處理階段該項記為失敗，刪除防抖之補掃階段記錄該tag之error事件</p>
+<p>每輪依序取得最新數據與既有數據、比對差異，再逐項呼叫funRemove、funAdd、funModify。逐項處理中任一項失敗（函數同步拋錯、回傳之Promise被reject，或函數成功而其後任務狀態更新失敗）不中止本輪：其餘項照常處理，該項記錄error事件並列入本輪結果之failed，逐項處理結束後另發出1筆warn事件fail-items-stage-main。失敗項之觸發任務紀錄不更新(完整任務紀錄見下述前置註記)，只要funGetCurrent未將其視為已完成，下輪仍比對出差異而重試，故funRemove、funAdd、funModify須可重複執行。取清單與比對階段（funAfterStart、funGetNew、funGetCurrent、比對）之錯誤則取消本輪，不進入逐項處理</p>
+<p>同一行程內同一組任務紀錄資料夾(fdTaskCpActualSrc、fdTaskCpSrc)同時只執行一輪：任一資料夾(以實際路徑判定，不同寫法與連結視為同一處)已由執行中之一輪使用者，後到之輪取消，不呼叫任何使用端函數(含funAfterStart與funBeforeEnd)，發出warn事件{ event: 'cancel-stage-main', msg: 'another round is running with the same task record folders' }與end事件(msgCancel為同一文字，success各陣列與failed為空)，回傳之Promise照常resolve事件物件。只共用fdTagRemove者不受限。前一輪之end事件發出時即可起下一輪。不同行程之間不偵測，須由外部排程避免</p>
+<p>使用端函數(funGetNew、funGetCurrent、funAdd、funModify、funRemove、funAfterStart、funBeforeEnd)須自帶時限：本套件不設逾時，永不完成者該輪不結束(不發出end事件)，同一行程內使用同一組任務紀錄資料夾之後續各輪皆取消，直到行程重啟</p>
+<p>任務狀態紀錄(fdTaskCpActualSrc、fdTaskCpSrc)以wsemi之fsTaskCp讀寫：資料夾無法建立或使用者(如該位置已是檔案)，本函數回傳之Promise於建構時即reject(Error訊息為'invalid fdTaskCpActualSrc: can not be created or used as a folder'或'invalid fdTaskCpSrc: can not be created or used as a folder'，取得系統錯誤碼時設於code，不帶路徑)，不進行偵測；其後紀錄讀取、解析或寫入失敗者，逐項處理階段該項記為失敗，刪除防抖之補掃階段記錄該tag之error事件。一組只供一個數據來源使用(兩份數據皆無之主鍵，其紀錄由下述收斂步驟移除)</p>
+<p>三個工作資料夾(fdTagRemove、fdTaskCpActualSrc、fdTaskCpSrc)任兩個不得為同一處或互相包含；未啟用刪除防抖者不使用fdTagRemove，不納入。以wsemi之fsIsPathOverlap依實際位置判定：跟進連結，尚不存在者依其既存之上層，不分大小寫之檔案系統上只差大小寫者為同一處。重疊者於建立資料夾之前即reject(Error訊息為'invalid working folders: they must not be the same or contain one another')；實際位置讀不到而無從判定者亦reject(訊息為'invalid working folders: they must be paths whose real location can be read')；皆不帶路徑</p>
+<p>任務狀態之前置註記：呼叫funAdd或funModify之前，先把該項之完整任務紀錄(fdTaskCpActualSrc)寫為固定註記值'(pending)'；函數成功後先寫觸發任務紀錄(fdTaskCpSrc)、後寫完整任務紀錄。註記寫不出者不呼叫該函數，該項列入failed(msg為'failed to update task state')。註記仍在者代表函數之結果尚未反映於觸發任務紀錄(函數失敗、其後寫檔失敗或行程中止)，由下述收斂步驟依既有數據補齊，故一次寫檔失敗不使觸發端漏收。註記值不出現於fdTaskCpSrc；讀取fdTaskCpActualSrc者會讀到此值。註記之寫入與改寫不另發事件</p>
 <p>啟用刪除防抖(timeToleranceRemove&gt;0)時主鍵值用作刪除tag之檔名，須通過wsemi之isFileName(依執行平台之規則：不含'/'與反斜線、不為'.'與'..'；Windows另不含冒號、&lt; &gt; &quot; | ? *與控制字元)且組得之路徑位於fdTagRemove內。不合者：新增與刪除階段仍呼叫funAdd或funRemove，但不更新任務狀態、不讀寫刪任何tag檔，該項列入failed(msg為'failed to update task state'，該項error事件之msg為固定詞彙'invalid key value for tag file'，不帶主鍵值)，其餘項照常處理；補掃遇不合之tag檔名記錄error事件並保留該檔。未啟用刪除防抖時不檢查主鍵值</p>
-<p>刪除防抖(timeToleranceRemove&gt;0)之任務狀態與處理順序：刪除階段(既有數據有、最新數據無)於funRemove成功後，先寫[刪除tag]、後移除完整任務之紀錄(fdTaskCpActualSrc)；寫tag失敗時完整任務未動，移除完整任務失敗時刪除本次新建之tag(原已存在之tag不動)，兩者皆記該項失敗(msg為'failed to update task state')；若刪除本次新建之tag亦失敗，原錯誤另記error事件，該項以刪tag失敗為原因(留下之tag於差異仍在時下輪重試即收斂)。tag檔以wsemi之fsWriteTextAtomic原子寫入(同資料夾暫存檔再改名，行程中途結束不留半份tag；tag檔名與內容格式不變)，失敗之固定訊息為'failed to write tag file'與'failed to delete tag file'(系統錯誤碼設於code)；補掃遇原子寫入時行程中止所殘留之暫存檔(檔名「主鍵.行程pid-時間戳-隨機碼.tmp」)不報錯亦不刪除(代價：主鍵名恰符合此樣式且其tag損毀者亦不報錯)。tag之有無以資料夾內之實際檔名與主鍵逐字相等判定：不分大小寫之檔案系統上若已有只差大小寫之他鍵tag，新增階段視為無自己之tag(不釋放該tag)，刪除階段該項失敗(error事件之msg為固定詞彙'tag file of another key differs only by letter case'，不帶主鍵值)且不覆寫該tag</p>
-<p>刪除防抖之補掃(每輪執行)：tag已到期、完整任務已不存在且觸發任務仍在者，移除觸發任務並刪除tag(刪tag失敗時還原觸發任務下輪重試)。另補寫tag：觸發任務在、完整任務與tag皆無，且該主鍵不在本輪最新數據與既有數據者(舊版先移除完整任務後寫tag，寫tag失敗或中途結束者即留此狀態，其後不再比對出差異而觸發任務永遠留著)，補寫tag使其經防抖收斂；主鍵仍在最新數據或既有數據、最新數據為空、取數據失敗或主鍵不可作為tag檔名者不補寫</p>
-<p>本輪結果物件之格式為{ success: { add, modify, remove }, failed, msgCancel }：success之各陣列為處理成功之主鍵值；failed為失敗項陣列，各項為{ id, mode, event, msg }，id為主鍵值，mode為'add'、'modify'或'remove'，event為該階段之事件名，msg為固定詞彙（'funAdd failed'、'funModify failed'、'funRemove failed'或'failed to update task state'），原錯誤訊息只記於該項之error事件；msgCancel為本輪未進入逐項處理時之取消訊息（階段層級錯誤、'no data'、'no difference'等），否則為空字串。判定某項是否完成應以success為準，未列於success者一律視為未完成。funBeforeEnd與end事件之監聽函數各收到一份獨立之結果物件</p>
-<p>error事件(change事件與srLog.error)之msg為原錯誤訊息，其中之憑證（網址之帳密、password與token等鍵值對、Bearer）以wsemi之maskDiagText遮為***（超過20000字元者截斷）；useShowLog輸出至console之錯誤值以maskDiagErr遮罩，不含憑證且內容可檢查者原物件輸出，否則輸出同類別之遮罩副本</p>
-<p>change與end事件以wsemi(1.9.110以上)之evEmit逐一派發：監聽函數同步拋錯，或其回傳之原生Promise被reject(如async監聽函數)，皆不中止偵測流程亦不使行程結束，其餘監聽函數照常呼叫，每個拋出值各通報1次(reject者於派發之後通報)；使用端改寫回傳物件之emit者除外(拋錯者之後者不被呼叫，reject不攔截)。有監聽回傳物件之error事件者，由其收到{ fun: 'listener', name, msg, args }(msg為拋出之原值，args為該次派發之參數)；否則於srLog.error紀錄{ event: 'listener-error', name, msg }(msg遮憑證)，useShowLog時console輸出'change listener failed'或'end listener failed'與遮罩後之錯誤；error監聽函數本身亦拋錯或reject時，每個失敗之error監聽函數使原錯誤與其錯誤各紀錄1筆(後者name為'error'；其拋出或reject之值為undefined者只紀錄原錯誤)</p></li></ul></dd>
+<p>刪除防抖(timeToleranceRemove&gt;0)之任務狀態與處理順序：刪除階段(既有數據有、最新數據無)於funRemove成功後，先寫[刪除tag]、後移除完整任務之紀錄(fdTaskCpActualSrc)；寫tag失敗時完整任務未動，移除完整任務失敗時刪除本次新建之tag(原已存在之tag不刪)，兩者皆記該項失敗(msg為'failed to update task state')；若刪除本次新建之tag亦失敗，原錯誤另記error事件，該項以刪tag失敗為原因(狀態與數據不符者由下述收斂步驟處理)。自己之tag已存在而完整任務之紀錄仍在者，該tag為前次殘留(如項目再次出現時釋放tag失敗，或行程於寫入紀錄後刪除tag前結束)，其時間不是本次缺漏之起算時間，故先以現在時間重寫該tag(同新建者發出msg為'add-tag'之事件)、後移除完整任務之紀錄；重寫失敗時完整任務未動，該項失敗。tag檔以wsemi之fsWriteTextAtomic原子寫入(同資料夾暫存檔再改名，行程中途結束不留半份tag；tag檔名與內容格式不變)，失敗之固定訊息為'failed to write tag file'與'failed to delete tag file'(取得系統錯誤碼時設於code)；補掃遇原子寫入時行程中止所殘留之暫存檔(檔名「主鍵.行程pid-時間戳-隨機碼.tmp」)不報錯亦不刪除(代價：主鍵名恰符合此樣式且其tag損毀者亦不報錯)。tag之有無以資料夾內之實際檔名與主鍵(數字主鍵取其字串形式)逐字相等判定：不分大小寫之檔案系統上若已有只差大小寫之他鍵tag，新增階段視為無自己之tag(不釋放該tag)，刪除階段於呼叫funRemove之前判定，該項失敗(error事件之msg為固定詞彙'tag file of another key differs only by letter case'，不帶主鍵值)，不呼叫funRemove、不覆寫該tag，每輪重試，排除該他鍵tag後即收斂；tag資料夾無法列舉或已消失者(msg為'failed to read tag folder')，不論該主鍵有無tag皆不呼叫funRemove，該項失敗並每輪重試，資料夾恢復後即收斂(每輪至多為此列舉1次，各刪除項與下述收斂步驟共用其結果；主鍵值不可作為tag檔名者依上述處置)。該次判定之後才出現之他鍵tag或才無法使用之tag資料夾，於funRemove之後更新任務狀態時才察覺，該項失敗且不覆寫他鍵tag，其後各輪由收斂步驟處理</p>
+<p>取消待刪(timeToleranceRemove&gt;0)：取得最新數據並確認其可供比對(陣列、非空、各筆有有效且不重複之主鍵)後，於呼叫funGetCurrent之前，隨即刪除其中待刪中之主鍵(自己之tag與觸發任務在，完整任務不在或讀不到)之tag，故其後取既有數據、比對或使用端函數失敗者亦已取消待刪，再次缺漏時由該次缺漏起算。事件之msg為'release-tag'：該主鍵由收斂步驟或新增階段處理者於該處發出，本輪未處理到者於補掃開始時以eventNameProcRetakeRemove發出。刪除失敗者於該主鍵處理後再試1次，仍失敗時記錄error事件；該輪於處理該主鍵之前結束，或完整任務紀錄讀不到者，不再試亦不記錄。下列情形無法取消，其後缺漏時仍可能依原tag之時間釋放：觸發任務紀錄讀不到、tag資料夾無法列舉、該輪之寫入皆失敗、該tag刪除失敗而該輪未再試，或行程於該輪第1次寫入之前結束</p>
+<p>刪除防抖之補掃(每輪於主階段結束後執行，不論主階段是否取消；end事件於補掃結束後才發出)：以本輪之起始時刻(主階段開始前)判定tag是否到期，主階段之耗時不算進容許時間，於主階段執行期間才到期者留待下一輪；本輪才寫入之tag不於同輪釋放。tag已到期、完整任務已不存在且觸發任務仍在者，移除觸發任務並刪除tag(刪tag失敗時還原觸發任務下輪重試)；觸發任務已不在而確知兩份數據皆無該主鍵者，只刪除tag。本輪最新數據仍有之主鍵一律略過：來源仍有之項目，不論何種原因皆不於補掃移除其觸發任務。本輪未取得最新數據者(funGetNew拋錯、回傳非陣列或空陣列，或主階段未執行)、最新數據之主鍵讀不全或比對不接受者，無從得知來源仍有哪些項目，該輪不釋放任何待刪項目(不移除觸發任務亦不刪除tag)</p>
+<p>收斂步驟(每輪於取得兩份數據且比對成功後、逐項處理前執行1次，不論有無差異與是否啟用刪除防抖，不呼叫funAdd、funModify、funRemove)：某次寫入失敗或行程中途結束後，主鍵之任務狀態可能與兩份數據不符，而其後各輪比對不出差異，於此使其相符。(1)主鍵同時在最新數據與既有數據者，補寫缺漏之紀錄，成功後才刪除所餘之tag：完整任務為註記值者由既有數據計算，先寫觸發任務、後寫完整任務，惟觸發任務與tag皆不在且兩份內容不同者不補寫，由變更階段處理，使funModify未成功之既有數據不致以舊內容送成新增；完整任務不在者由該筆數據計算(兩份內容不同者取既有數據)，先寫完整任務、後寫觸發任務；其餘以完整任務之內容為準；(2)主鍵皆不在者，註記值視同完整任務仍在：啟用刪除防抖時，觸發任務在則先以現在時間寫入tag、後移除完整任務(完整任務已不在而tag在者為待刪中，不重寫)，其後由補掃依容許時間釋放，觸發任務已不在則只移除完整任務；未啟用者先移除觸發任務、後移除完整任務；(3)只在其一者由新增、刪除階段處理。兩份數據皆有該主鍵而兩紀錄與tag皆無者不處理，視為啟用本套件之前即有之既有數據，待該筆內容變更或再次缺漏後才進入紀錄；其變更尚未成功而來源改回原內容者，觸發端會收到1次該內容之新增。funAdd或funModify改動所收數據，或兩份數據同一筆之欄位順序不同者，補寫所得可能與函數成功時所寫者不同，觸發端可能多收到一次變更。每次處理發出{ event: eventNameProcRetakeRemove, 主鍵, from: 'debounce', msg }，msg為'restore-record'(補寫紀錄，只改寫註記而觸發任務未變者不發)、'release-tag'(刪除tag；只在最新數據者改由新增階段以其事件名發出)、'add-tag'(寫入tag)或'remove-record'(移除紀錄而未寫tag)；單一主鍵失敗記錄error事件(eventNameProcCoreRetake)，未完成者下輪再試，不列入failed。取數據失敗、回傳無效、比對失敗、無數據、紀錄讀不到，或啟用刪除防抖而tag資料夾無法列舉之輪不執行；啟用刪除防抖時，主鍵不可作為tag檔名者(完整任務為註記值而主鍵同時在兩份數據者除外)，與須寫tag而同位置已有只差大小寫之他鍵tag者，不處理</p>
+<p>本輪結果物件之格式為{ success: { add, modify, remove }, failed, msgCancel }：success之各陣列為處理成功之主鍵值；failed為失敗項陣列，各項為{ id, mode, event, msg }，id為主鍵值，mode為'add'、'modify'或'remove'，event為該階段之事件名，msg為固定詞彙（'funAdd failed'、'funModify failed'、'funRemove failed'或'failed to update task state'），原錯誤訊息只記於該項之error事件；msgCancel為本輪未進入逐項處理時之取消訊息（階段層級錯誤、'no data'、'no difference'、'another round is running with the same task record folders'等），否則為空字串。判定某項是否完成應以success為準，未列於success者一律視為未完成。funBeforeEnd與end事件之監聽函數各收到一份獨立之結果物件</p>
+<p>error事件(change事件與srLog.error)之msg為原錯誤訊息，其中之憑證（網址之帳密、password與token等鍵值對、Bearer）以wsemi之maskDiagText遮為***（超過20000字元者截斷）；原錯誤之code為非空字串者(如'ENOSPC')，事件與紀錄另帶欄位code(同樣遮憑證)，數字、空字串或讀取拋錯者不帶，不從cause取；opt.keyId為'code'時逐項處理與逐tag之事件其欄位code為主鍵值；failed各項、warn事件之items與結果物件不帶code。useShowLog輸出至console之錯誤值以maskDiagErr遮罩，不含憑證且內容可檢查者原物件輸出，否則輸出同類別之遮罩副本</p>
+<p>change與end事件以wsemi(1.9.110以上)之evEmit逐一派發：監聽函數同步拋錯，或其回傳之原生Promise被reject(如async監聽函數)，皆不中止偵測流程亦不使行程結束，其餘監聽函數照常呼叫，每個拋出值各通報1次(reject者於派發之後通報)；使用端改寫回傳物件之emit者除外(拋錯者之後者不被呼叫，reject不攔截)。有監聽回傳物件之error事件者，由其收到{ fun: 'listener', name, msg, args }(msg為拋出之原值，args為該次派發之參數)；否則於srLog.error紀錄{ event: 'listener-error', name, msg }(msg遮憑證，錯誤有字串code者另帶code)，useShowLog時console輸出'change listener failed'或'end listener failed'與遮罩後之錯誤；error監聽函數本身亦拋錯或reject時，每個失敗之error監聽函數使原錯誤與其錯誤各紀錄1筆(後者name為'error'；其拋出或reject之值為undefined者只紀錄原錯誤)</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WDataScheduler.mjs.html">WDataScheduler.mjs</a>, <a href="WDataScheduler.mjs.html#line181">line 181</a>
+        <a href="WDataScheduler.mjs.html">WDataScheduler.mjs</a>, <a href="WDataScheduler.mjs.html#line204">line 204</a>
     </li></ul></dd>
     
 
@@ -464,7 +470,7 @@ ev.on('change', (msg) => {
                 </td>
             
 
-            <td class="description last"><p>輸入暫存標記為刪除數據資料夾字串，須為非空白字串(不含NUL字元)，給了而無效即reject(訊息如'invalid opt.fdTagRemove: must be a non-empty string')，不得靜默改用預設；啟用刪除防抖(timeToleranceRemove&gt;0)時須可建立並作為資料夾使用，否則建構時reject(Error訊息為'invalid fdTagRemove: can not be created or used as a folder'，系統錯誤碼設於code，不帶路徑)，預設'./_tagRemove'</p></td>
+            <td class="description last"><p>輸入暫存標記為刪除數據資料夾字串，須為非空白字串(不含NUL字元)，給了而無效即reject(訊息如'invalid opt.fdTagRemove: must be a non-empty string')，不得靜默改用預設；啟用刪除防抖(timeToleranceRemove&gt;0)時須可建立並作為資料夾使用，否則建構時reject(Error訊息為'invalid fdTagRemove: can not be created or used as a folder'，取得系統錯誤碼時設於code，不帶路徑)，可為連到資料夾之連結，且須與另兩個資料夾互相獨立(見上述三個工作資料夾)，預設'./_tagRemove'</p></td>
         </tr>
 
     
@@ -504,7 +510,7 @@ ev.on('change', (msg) => {
                 </td>
             
 
-            <td class="description last"><p>輸入儲存來源端之完整任務狀態資料夾字串，須為非空白字串(不含NUL字元)，給了而無效即reject，不得靜默改用預設，預設'./_taskCpActualSrc'</p></td>
+            <td class="description last"><p>輸入儲存來源端之完整任務狀態資料夾字串，須為非空白字串(不含NUL字元)，給了而無效即reject，不得靜默改用預設，須與另兩個資料夾互相獨立(見上述三個工作資料夾)，同一行程內同時只能由一輪使用，funAdd或funModify尚未完成之項目其值為'(pending)'，預設'./_taskCpActualSrc'</p></td>
         </tr>
 
     
@@ -544,7 +550,7 @@ ev.on('change', (msg) => {
                 </td>
             
 
-            <td class="description last"><p>輸入儲存來源端之觸發任務狀態資料夾字串，須為非空白字串(不含NUL字元)，給了而無效即reject，不得靜默改用預設，預設'./_taskCpSrc'</p></td>
+            <td class="description last"><p>輸入儲存來源端之觸發任務狀態資料夾字串，須為非空白字串(不含NUL字元)，給了而無效即reject，不得靜默改用預設，須與另兩個資料夾互相獨立(見上述三個工作資料夾)，同一行程內同時只能由一輪使用，預設'./_taskCpSrc'</p></td>
         </tr>
 
     
@@ -584,7 +590,7 @@ ev.on('change', (msg) => {
                 </td>
             
 
-            <td class="description last"><p>輸入事件紀錄物件，需提供函數info、warn與error，各接收一紀錄物件，供偵測數據變更時紀錄各階段事件，未提供時不進行紀錄，其中warn用於本輪有逐項處理失敗項時之彙總紀錄（事件fail-items-stage-main，欄位numFail、items與msg）；各函數可為async函數，不等待其完成，同步拋錯或回傳之Promise(含thenable)被reject皆接住而不影響偵測流程，useShowLog為true時於console輸出固定訊息'srLog.info failed'、'srLog.warn failed'或'srLog.error failed'(不回顯原錯誤)，預設null</p></td>
+            <td class="description last"><p>輸入事件紀錄物件，需提供函數info、warn與error，各接收一紀錄物件，供偵測數據變更時紀錄各階段事件，未提供時不進行紀錄，其中warn用於本輪有逐項處理失敗項時之彙總紀錄（事件fail-items-stage-main，欄位numFail、items與msg），以及同一組任務紀錄資料夾已有一輪執行中而本輪取消（事件cancel-stage-main，欄位msg）；各函數可為async函數，不等待其完成，同步拋錯或回傳之Promise(含thenable)被reject皆接住而不影響偵測流程，useShowLog為true時於console輸出固定訊息'srLog.info failed'、'srLog.warn failed'或'srLog.error failed'(不回顯原錯誤)，預設null</p></td>
         </tr>
 
     
@@ -944,7 +950,7 @@ ev.on('change', (msg) => {
                 </td>
             
 
-            <td class="description last"><p>輸入刪除任務之防抖時長，單位ms，須為非負整數(數字字串如'60000'亦可，轉為數值使用)，預設0，代表不使用；給了而無效('1h'、小數、負數、Infinity、'0x10'等)本函數回傳之Promise即reject，Error訊息為'invalid opt.timeToleranceRemove: must be a non-negative integer'，不得靜默變成0(關閉防抖)或超大值(待刪永不執行)；使用時各刪除tag檔(位於fdTagRemove第1層，檔名為主鍵值)逐一檢查，單一tag失敗(檔名不合主鍵值規則、內容不可解析、時間缺漏或無效、讀取或刪除失敗、任務狀態紀錄讀寫失敗)記錄error事件(eventNameProcCoreRetake，欄位含主鍵、from: 'debounce'與msg，時間缺漏或無效之msg為固定詞彙'invalid time in tag file'、tag檔刪除失敗者為'failed to delete tag file')後續處理其他tag，失敗之tag檔保留原狀(不刪除、不改寫)且不移除其觸發任務，每輪重新回報，須由使用者修正或移除該檔；tag檔內容為{ time, hash }，time須為YYYY-MM-DDTHH:mm:ss加Z或±HH:mm之字串。待刪之項目再次出現而funAdd成功時，直接刪除其tag檔(不讀取內容)而取消待刪</p></td>
+            <td class="description last"><p>輸入刪除任務之防抖時長，單位ms，須為非負整數(數字字串如'60000'亦可，轉為數值使用)，預設0，代表不使用；funRemove於偵測到缺漏之當輪即呼叫，本選項只延後移除觸發任務之紀錄；補掃於每輪主階段結束後執行，以該輪之起始時刻判定是否到期，本輪寫入之tag一律於下一輪或其後釋放(tag之時間只到秒並捨去不足1秒者，故寫入至釋放之間隔可能較本值短，短少不到1秒)；給了而無效('1h'、小數、負數、Infinity、'0x10'等)本函數回傳之Promise即reject，Error訊息為'invalid opt.timeToleranceRemove: must be a non-negative integer'，不得靜默變成0(關閉防抖)或超大值(待刪永不執行)；使用時各刪除tag檔(位於fdTagRemove第1層，檔名為主鍵值)逐一檢查，單一tag失敗(檔名不合主鍵值規則、內容不可解析、時間缺漏或無效、讀取或刪除失敗、任務狀態紀錄讀寫失敗)記錄error事件(eventNameProcCoreRetake，欄位含主鍵、from: 'debounce'與msg，時間缺漏或無效之msg為固定詞彙'invalid time in tag file'、內容非JSON者為'invalid json in tag file'、讀取失敗者為'failed to read tag file'、tag檔刪除失敗者為'failed to delete tag file'，皆不帶檔案內容與路徑)後續處理其他tag；tag資料夾無法列舉時記錄1筆無主鍵之error事件(msg為'failed to read tag folder')，失敗之tag檔保留原狀(不刪除、不改寫)且不移除其觸發任務，每輪重新回報，須由使用者修正或移除該檔；tag檔內容為{ time, hash }(檔首可帶1個BOM)，time須為YYYY-MM-DDTHH:mm:ss加Z或±HH:mm之字串。待刪之項目再次出現於最新數據時，於取得最新數據後隨即刪除其tag檔(不讀取內容)而取消待刪，不論其後取既有數據、比對與funAdd是否成功，其後再缺漏者由該次缺漏起算(無法取消之情形見上述取消待刪)；未取得最新數據或其無法供比對之輪不取消亦不重新起算</p></td>
         </tr>
 
     
@@ -1459,7 +1465,7 @@ ev.on('change', (msg) => {
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 23 2026 19:22:35 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 24 2026 20:12:15 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

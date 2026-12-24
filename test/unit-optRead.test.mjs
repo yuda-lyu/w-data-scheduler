@@ -407,8 +407,8 @@ describe('optRead', function() {
         assert.ok(!src.includes(`[opt.keyId='keyId']`), 'old JSDoc default removed')
     })
 
-    //O1, timeToleranceRemove之有效值(各案走兩輪完整流程, 每輪至少約1秒, 排在檔尾使其餘之案先執行)
-    //極小之容忍時間(1ms,1s)者同輪補掃即可能釋放tag, 此處只斷言接受(不reject)且該筆刪除成功, 不斷言tag之去留
+    //O1, timeToleranceRemove之有效值(各案走兩輪完整流程)
+    //極小之容忍時間(1ms,1s)者, 主階段結束後之同輪補掃即可能釋放tag, 此處只斷言接受(不reject)且該筆刪除成功, 不斷言tag之去留
     for (let ok of [1, '1', 1e3, '1e3']) {
         it(`timeToleranceRemove=${valueDesc(ok)}: 有效(不reject), 刪除項照常處理`, async function() {
             let fd = newCase(`ttr-small-${String(ok).replace(/[^0-9a-z]/gi, '_')}-${typeof ok}`)

@@ -162,7 +162,7 @@ describe('taskRecord', function() {
 
     let errorsOf = (r) => r.msChange.filter((v) => v.type === 'error')
     let retakeMsgs = (r) => r.msChange.filter((v) => v.event === 'proc-retake-remove').map((v) => v.msg)
-    let expectError = (msg) => [{ type: 'error', event: evRetake, id: 'k', from: 'debounce', msg }]
+    let expectError = (msg, code) => [{ type: 'error', event: evRetake, id: 'k', from: 'debounce', code, msg }]
 
     //assertReleased, 恢復後下一輪釋放
     let assertReleased = async(s) => {
@@ -178,7 +178,7 @@ describe('taskRecord', function() {
             let s = await prepareDue(`read-${which}`)
             let before = s.trigger()
             let r = await patch('readFileSync', (a) => path.resolve(String(a[0])) === s[which], 'EPERM', s.quiet)
-            assert.strict.deepEqual(errorsOf(r), expectError('failed to read task record'))
+            assert.strict.deepEqual(errorsOf(r), expectError('failed to read task record', 'EPERM'))
             assert.strict.deepEqual(retakeMsgs(r), [])
             assert.ok(fs.existsSync(s.fpTag))
             assert.strict.equal(s.trigger(), before)
@@ -190,7 +190,7 @@ describe('taskRecord', function() {
         let s = await prepareDue('writeFail')
         let before = s.trigger()
         let r = await patch('renameSync', (a) => path.resolve(String(a[1])) === s.fpSrc, 'ENOSPC', s.quiet)
-        assert.strict.deepEqual(errorsOf(r), expectError('failed to write task record'))
+        assert.strict.deepEqual(errorsOf(r), expectError('failed to write task record', 'ENOSPC'))
         assert.strict.deepEqual(retakeMsgs(r), [])
         assert.ok(fs.existsSync(s.fpTag))
         assert.strict.equal(s.trigger(), before)
@@ -201,7 +201,7 @@ describe('taskRecord', function() {
         let s = await prepareDue('unlinkFail')
         let before = s.trigger()
         let r = await patch('unlinkSync', (a) => path.resolve(String(a[0])) === s.fpTag, 'EPERM', s.quiet)
-        assert.strict.deepEqual(errorsOf(r), expectError('failed to delete tag file'))
+        assert.strict.deepEqual(errorsOf(r), expectError('failed to delete tag file', 'EPERM'))
         assert.strict.deepEqual(retakeMsgs(r), [])
         assert.ok(fs.existsSync(s.fpTag))
         assert.strict.equal(s.trigger(), before)
@@ -221,7 +221,7 @@ describe('taskRecord', function() {
             }, 'ENOSPC', s.quiet)
         })
         assert.strict.equal(numRename, 2)
-        assert.strict.deepEqual(errorsOf(r), expectError('failed to write task record'))
+        assert.strict.deepEqual(errorsOf(r), expectError('failed to write task record', 'ENOSPC'))
         assert.strict.deepEqual(retakeMsgs(r), [])
         assert.ok(fs.existsSync(s.fpTag))
     })

@@ -146,7 +146,7 @@ let trgs = [
     },
     {
         stage: '2.add',
-        delay: 2000,
+        delay: 2500, //使其後各階段之切換時刻落在兩次觸發(間隔1000)之正中間
         items: items2,
     },
     {
@@ -290,53 +290,75 @@ let tt = setInterval(() => {
 // change { event: 'proc-add-callfun-add', id: '114115', msg: 'done' }
 // change { event: 'end', msg: 'done' }
 // run end
+// running...
+// change { event: 'cancel-stage-main', msg: 'no difference' }
+// change { event: 'end', msg: 'done' }
+// run end
 // n 1 stage[2.add]
 // running...
-// n 2 stage[2.add]
 // change { event: 'proc-add-callfun-add', id: '114116', msg: 'start...' }
 // change { event: 'proc-add-callfun-add', id: '114116', msg: 'done' }
 // change { event: 'end', msg: 'done' }
 // run end
-// n 3 stage[3.modify]
+// n 2 stage[2.add]
 // running...
 // change { event: 'proc-diff-callfun-modify', id: '114116', msg: 'start...' }
 // change { event: 'proc-diff-callfun-modify', id: '114116', msg: 'done' }
 // change { event: 'end', msg: 'done' }
-// n 4 stage[3.modify]
 // run end
-// n 5 stage[4.remove]
+// n 3 stage[3.modify]
+// running...
+// change { event: 'cancel-stage-main', msg: 'no difference' }
+// change { event: 'end', msg: 'done' }
+// run end
+// n 4 stage[3.modify]
 // running...
 // change { event: 'proc-remove-callfun-remove', id: '114116', msg: 'start...' }
 // change { event: 'proc-remove-callfun-remove', id: '114116', msg: 'add-tag' }
 // change { event: 'end', msg: 'done' }
-// n 6 stage[4.remove]
 // run end
-// n 7 stage[5.add]
+// n 5 stage[4.remove]
+// running...
+// change { event: 'cancel-stage-main', msg: 'no difference' }
+// change { event: 'end', msg: 'done' }
+// run end
+// n 6 stage[4.remove]
 // running...
 // change { event: 'proc-add-callfun-add', id: '114116', msg: 'start...' }
 // change { event: 'proc-add-callfun-add', id: '114116', msg: 'release-tag' }
 // change { event: 'proc-add-callfun-add', id: '114116', msg: 'done' }
 // change { event: 'end', msg: 'done' }
-// n 8 stage[5.add]
 // run end
-// n 9 stage[6.remove]
+// n 7 stage[5.add]
+// running...
+// change { event: 'cancel-stage-main', msg: 'no difference' }
+// change { event: 'end', msg: 'done' }
+// run end
+// n 8 stage[5.add]
 // running...
 // change { event: 'proc-remove-callfun-remove', id: '114116', msg: 'start...' }
 // change { event: 'proc-remove-callfun-remove', id: '114116', msg: 'add-tag' }
 // change { event: 'end', msg: 'done' }
+// run end
+// n 9 stage[6.remove]
+// running...
+// change { event: 'cancel-stage-main', msg: 'no difference' }
+// change { event: 'end', msg: 'done' }
+// run end
 // n 10 stage[6.remove]
+// running...
+// change { event: 'cancel-stage-main', msg: 'no difference' }
+// change { event: 'end', msg: 'done' }
 // run end
 // n 11 stage[6.remove]
 // running...
 // change { event: 'cancel-stage-main', msg: 'no difference' }
 // change { event: 'end', msg: 'done' }
-// n 12 stage[6.remove]
 // run end
-// n 13 stage[6.remove]
+// n 12 stage[6.remove]
 // running...
 // change { event: 'cancel-stage-main', msg: 'no difference' }
 // change { event: 'end', msg: 'done' }
-// n 14 stage[6.remove]
 // change {
 //   event: 'proc-retake-remove',
 //   id: '114116',
@@ -350,19 +372,33 @@ let tt = setInterval(() => {
 //   msg: 'done'
 // }
 // run end
-// n 15 stage[7.eff-add]
+// n 13 stage[6.remove]
+// running...
+// change { event: 'cancel-stage-main', msg: 'no difference' }
+// change { event: 'end', msg: 'done' }
+// run end
+// n 14 stage[6.remove]
 // running...
 // change { event: 'proc-add-callfun-add', id: '114116', msg: 'start...' }
 // change { event: 'proc-add-callfun-add', id: '114116', msg: 'done' }
 // change { event: 'end', msg: 'done' }
+// run end
+// n 15 stage[7.eff-add]
+// running...
+// change { event: 'cancel-stage-main', msg: 'no difference' }
+// change { event: 'end', msg: 'done' }
+// run end
 // n 16 stage[7.eff-add]
+// running...
+// change { event: 'cancel-stage-main', msg: 'no difference' }
+// change { event: 'end', msg: 'done' }
 // run end
 // n 17 stage[7.eff-add]
 // running...
 // change { event: 'cancel-stage-main', msg: 'no difference' }
 // change { event: 'end', msg: 'done' }
-// n 18 stage[7.eff-add]
 // run end
+// n 18 stage[7.eff-add]
 
 
 //node g_timer.mjs

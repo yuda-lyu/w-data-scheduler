@@ -4,7 +4,10 @@ import w from 'wsemi'
 import { dirsOf, recordsOf, runRound } from './runScheduler.mjs'
 
 
-//刪除防抖之任務狀態表(R-04 4, R-11)用之共用工具: 以〔tag有/無〕×〔完整任務有/無〕×〔觸發任務有/無〕(以'TAS'三碼表示, 如'001'為tag無、完整任務無、觸發任務有)為起點, 於刪除階段、新增階段、補掃各情境下取得其終點狀態
+//刪除防抖之任務狀態表(R-04 4, R-11)用之共用工具: 以〔tag有/無〕×〔完整任務有/無〕×〔觸發任務有/無〕(以'TAS'三碼表示, 如'001'為tag無、完整任務無、觸發任務有)為起點, 於刪除階段、新增階段、補掃各情境下取得其終點狀態; 完整任務為註記值者第2碼為'p'
+
+//pending, 完整任務之註記值(R-11 1), 與src/WDataScheduler.mjs之hashPending相同
+export let pending = '(pending)'
 
 //keyCell, 狀態表所用之主鍵
 export let keyCell = 'k'
@@ -44,7 +47,8 @@ export let seed = (fd, label, id = keyCell) => {
 export let stateOf = (fd, id = keyCell) => {
     let rec = recordsOf(fd)
     let t = fs.existsSync(fpTagOf(fd, id)) ? '1' : '0'
-    let a = rec.actual.get(id) !== '' ? '1' : '0'
+    let hash = rec.actual.get(id)
+    let a = hash === pending ? 'p' : hash !== '' ? '1' : '0'
     let s = rec.trigger.get(id) !== '' ? '1' : '0'
     return `${t}${a}${s}`
 }
@@ -98,6 +102,26 @@ export let failOn = (name, isTarget, code) => {
     }
 }
 
+//itemBreakAfterCompare, 一筆於比對完成後讀取其主鍵即拋出err之數據, 供造出收斂步驟整體失敗; 放入兩份數據(內容相同)並以onChange為追加之change監聽函數
+export let itemBreakAfterCompare = (err) => {
+    let broken = false
+    let item = {
+        get id() {
+            if (broken) {
+                throw err
+            }
+            return 'bad'
+        },
+        hash: 'h',
+    }
+    let onChange = (v) => {
+        if (v.event === 'proc-compare' && v.msg === 'done') {
+            broken = true
+        }
+    }
+    return { item, onChange }
+}
+
 //isTagFile, 路徑為該主鍵之tag檔, 或其原子寫入之暫存檔(舊版直接寫目標檔, 新版寫同夾暫存檔再改名)
 export let isTagFile = (fd, id = keyCell) => {
     let fp = path.resolve(fpTagOf(fd, id))
@@ -121,7 +145,7 @@ export let brief = (r) => {
 
 //scenarios, 情境名稱: 起點狀態seed後, 於指定階段執行一輪(可注入失敗), 再連續數輪不給差異(settle)取終點
 //  delOk: 刪除階段(既有數據有、最新數據無)成功
-//  delTagFail: 刪除階段, 寫tag失敗(fs.writeFileSync於tag檔或其暫存檔拋ENOSPC)
+//  delTagFail: 刪除階段, 寫tag失敗(fs.writeFileSync於tag檔或其暫存檔拋ENOSPC; 新建與重寫皆然)
 //  delRemoveFail: 刪除階段, 移除完整任務失敗(完整任務紀錄之改名拋ENOSPC)
 //  delBothFail: 刪除階段, 移除完整任務失敗, 且還原(刪除本次新建之tag)亦失敗(fs.unlinkSync於tag檔拋EIO)
 //  addOk: 新增階段(最新數據有、既有數據無)成功
