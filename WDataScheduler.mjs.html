@@ -71,7 +71,7 @@ import delay from 'wsemi/src/delay.mjs'
 import getErrorMessage from 'wsemi/src/getErrorMessage.mjs'
 import maskDiagText from 'wsemi/src/maskDiagText.mjs'
 import maskDiagErr from 'wsemi/src/maskDiagErr.mjs'
-import fsIsFile from 'wsemi/src/fsIsFile.mjs'
+import fsGetEntryKind from 'wsemi/src/fsGetEntryKind.mjs'
 import fsDeleteFileSafe from 'wsemi/src/fsDeleteFileSafe.mjs'
 import fsWriteTextAtomic from 'wsemi/src/fsWriteTextAtomic.mjs'
 import fsCreateFolder from 'wsemi/src/fsCreateFolder.mjs'
@@ -107,11 +107,11 @@ let hashPending = '(pending)'
  *
  * 任務狀態之前置註記：呼叫funAdd或funModify之前，先把該項之完整任務紀錄(fdTaskCpActualSrc)寫為固定註記值'(pending)'；函數成功後先寫觸發任務紀錄(fdTaskCpSrc)、後寫完整任務紀錄。註記寫不出者不呼叫該函數，該項列入failed(msg為'failed to update task state')。註記仍在者代表函數之結果尚未反映於觸發任務紀錄(函數失敗、其後寫檔失敗或行程中止)，由下述收斂步驟依既有數據補齊，故一次寫檔失敗不使觸發端漏收。註記值不出現於fdTaskCpSrc；讀取fdTaskCpActualSrc者會讀到此值。註記之寫入與改寫不另發事件
  *
- * 啟用刪除防抖(timeToleranceRemove>0)時主鍵值用作刪除tag之檔名，須通過wsemi之isFileName(依執行平台之規則：不含'/'與反斜線、不為'.'與'..'；Windows另不含冒號、&lt; > " | ? *與控制字元)且組得之路徑位於fdTagRemove內。不合者：新增與刪除階段仍呼叫funAdd或funRemove，但不更新任務狀態、不讀寫刪任何tag檔，該項列入failed(msg為'failed to update task state'，該項error事件之msg為固定詞彙'invalid key value for tag file'，不帶主鍵值)，其餘項照常處理；補掃遇不合之tag檔名記錄error事件並保留該檔。未啟用刪除防抖時不檢查主鍵值
+ * 啟用刪除防抖(timeToleranceRemove>0)時主鍵值用作刪除tag之檔名，須通過wsemi之isFileName(傳win32Strict，依執行平台之規則：不含'/'與反斜線、不為'.'與'..'；Windows另不含冒號、&lt; > " | ? *與控制字元，尾端不為點或空白，且不為保留裝置名〔CON、NUL、COM1等，含加副檔名者如'nul.txt'〕)且組得之路徑位於fdTagRemove內。不合者：新增與刪除階段仍呼叫funAdd或funRemove，但不更新任務狀態、不讀寫刪任何tag檔，該項列入failed(msg為'failed to update task state'，該項error事件之msg為固定詞彙'invalid key value for tag file'，不帶主鍵值)，其餘項照常處理；補掃遇不合之tag檔名記錄error事件並保留該檔。未啟用刪除防抖時不檢查主鍵值
  *
- * 刪除防抖(timeToleranceRemove>0)之任務狀態與處理順序：刪除階段(既有數據有、最新數據無)於funRemove成功後，先寫[刪除tag]、後移除完整任務之紀錄(fdTaskCpActualSrc)；寫tag失敗時完整任務未動，移除完整任務失敗時刪除本次新建之tag(原已存在之tag不刪)，兩者皆記該項失敗(msg為'failed to update task state')；若刪除本次新建之tag亦失敗，原錯誤另記error事件，該項以刪tag失敗為原因(狀態與數據不符者由下述收斂步驟處理)。自己之tag已存在而完整任務之紀錄仍在者，該tag為前次殘留(如項目再次出現時釋放tag失敗，或行程於寫入紀錄後刪除tag前結束)，其時間不是本次缺漏之起算時間，故先以現在時間重寫該tag(同新建者發出msg為'add-tag'之事件)、後移除完整任務之紀錄；重寫失敗時完整任務未動，該項失敗。tag檔以wsemi之fsWriteTextAtomic原子寫入(同資料夾暫存檔再改名，行程中途結束不留半份tag；tag檔名與內容格式不變)，失敗之固定訊息為'failed to write tag file'與'failed to delete tag file'(取得系統錯誤碼時設於code)；補掃遇原子寫入時行程中止所殘留之暫存檔(檔名「主鍵.行程pid-時間戳-隨機碼.tmp」)不報錯亦不刪除(代價：主鍵名恰符合此樣式且其tag損毀者亦不報錯)。tag之有無以資料夾內之實際檔名與主鍵(數字主鍵取其字串形式)逐字相等判定：不分大小寫之檔案系統上若已有只差大小寫之他鍵tag，新增階段視為無自己之tag(不釋放該tag)，刪除階段於呼叫funRemove之前判定，該項失敗(error事件之msg為固定詞彙'tag file of another key differs only by letter case'，不帶主鍵值)，不呼叫funRemove、不覆寫該tag，每輪重試，排除該他鍵tag後即收斂；tag資料夾無法列舉或已消失者(msg為'failed to read tag folder')，不論該主鍵有無tag皆不呼叫funRemove，該項失敗並每輪重試，資料夾恢復後即收斂(每輪至多為此列舉1次，各刪除項與下述收斂步驟共用其結果；主鍵值不可作為tag檔名者依上述處置)。該次判定之後才出現之他鍵tag或才無法使用之tag資料夾，於funRemove之後更新任務狀態時才察覺，該項失敗且不覆寫他鍵tag，其後各輪由收斂步驟處理
+ * 刪除防抖(timeToleranceRemove>0)之任務狀態與處理順序：刪除階段(既有數據有、最新數據無)於funRemove成功後，先寫[刪除tag]、後移除完整任務之紀錄(fdTaskCpActualSrc)；寫tag失敗時完整任務未動，移除完整任務失敗時刪除本次新建之tag(原已存在之tag不刪)，兩者皆記該項失敗(msg為'failed to update task state')；若刪除本次新建之tag亦失敗，原錯誤另記error事件，該項以刪tag失敗為原因(狀態與數據不符者由下述收斂步驟處理)。自己之tag已存在而完整任務之紀錄仍在者，該tag為前次殘留(如項目再次出現時釋放tag失敗，或行程於寫入紀錄後刪除tag前結束)，其時間不是本次缺漏之起算時間，故先以現在時間重寫該tag(同新建者發出msg為'add-tag'之事件)、後移除完整任務之紀錄；重寫失敗時完整任務未動，該項失敗。tag檔以wsemi之fsWriteTextAtomic原子寫入(同資料夾暫存檔再改名，行程中途結束不留半份tag；tag檔名與內容格式不變)，失敗之固定訊息為'failed to write tag file'與'failed to delete tag file'(取得系統錯誤碼時設於code)；補掃遇原子寫入時行程中止所殘留之暫存檔(檔名「主鍵.行程pid-時間戳-隨機碼.tmp」)不報錯亦不刪除(代價：主鍵名恰符合此樣式且其tag損毀者亦不報錯)。tag之有無以資料夾內之實際檔名與主鍵(數字主鍵取其字串形式)逐字相等判定：不分大小寫之檔案系統上若已有只差大小寫之他鍵tag，新增階段視為無自己之tag(不釋放該tag)，刪除階段於呼叫funRemove之前判定，該項失敗(error事件之msg為固定詞彙'tag file of another key differs only by letter case'，不帶主鍵值)，不呼叫funRemove、不覆寫該tag，每輪重試，排除該他鍵tag後即收斂；tag資料夾無法列舉或已消失者(msg為'failed to read tag folder')，不論該主鍵有無tag皆不呼叫funRemove，該項失敗並每輪重試，資料夾恢復後即收斂(每輪至多為此列舉1次，各刪除項與下述收斂步驟共用其結果；主鍵值不可作為tag檔名者依上述處置)。該次判定之後才出現之他鍵tag或才無法使用之tag資料夾，於funRemove之後更新任務狀態時才察覺，該項失敗且不覆寫他鍵tag，其後各輪由收斂步驟處理。tag檔之狀態讀不到者(如無權限、被占用；固定訊息'failed to read the state of a tag file'，取得系統錯誤碼時設於code，不帶主鍵值與路徑)不視為沒有tag，該輪不寫入亦不刪除該位置之tag：刪除與新增階段該項失敗(於funRemove之前讀不到者不呼叫funRemove)，收斂步驟不處理該主鍵並記錄error事件，補掃保留該tag與其觸發任務並記錄error事件，皆於下一輪再試；例外：主鍵值過長而使tag檔之名稱或路徑超過檔案系統上限者，不可能已有tag檔，視為無tag而非讀不到，funAdd與funRemove照常呼叫(funRemove之後寫不入tag，該項失敗，error事件之msg為'failed to write tag file'；其完整任務與觸發任務之紀錄保留，其後每輪由收斂步驟再試並記錄error事件)
  *
- * 取消待刪(timeToleranceRemove>0)：取得最新數據並確認其可供比對(陣列、非空、各筆有有效且不重複之主鍵)後，於呼叫funGetCurrent之前，隨即刪除其中待刪中之主鍵(自己之tag與觸發任務在，完整任務不在或讀不到)之tag，故其後取既有數據、比對或使用端函數失敗者亦已取消待刪，再次缺漏時由該次缺漏起算。事件之msg為'release-tag'：該主鍵由收斂步驟或新增階段處理者於該處發出，本輪未處理到者於補掃開始時以eventNameProcRetakeRemove發出。刪除失敗者於該主鍵處理後再試1次，仍失敗時記錄error事件；該輪於處理該主鍵之前結束，或完整任務紀錄讀不到者，不再試亦不記錄。下列情形無法取消，其後缺漏時仍可能依原tag之時間釋放：觸發任務紀錄讀不到、tag資料夾無法列舉、該輪之寫入皆失敗、該tag刪除失敗而該輪未再試，或行程於該輪第1次寫入之前結束
+ * 取消待刪(timeToleranceRemove>0)：取得最新數據並確認其可供比對(陣列、非空、各筆有有效且不重複之主鍵)後，於呼叫funGetCurrent之前，隨即刪除其中待刪中之主鍵(自己之tag與觸發任務在，完整任務不在或讀不到)之tag，故其後取既有數據、比對或使用端函數失敗者亦已取消待刪，再次缺漏時由該次缺漏起算。事件之msg為'release-tag'：該主鍵由收斂步驟或新增階段處理者於該處發出，本輪未處理到者於補掃開始時以eventNameProcRetakeRemove發出。刪除失敗(含tag檔之狀態讀不到)者於該主鍵處理後再試1次，仍失敗時記錄error事件；該輪於處理該主鍵之前結束，或完整任務紀錄讀不到者，不再試亦不記錄。下列情形無法取消，其後缺漏時仍可能依原tag之時間釋放：觸發任務紀錄讀不到、tag資料夾無法列舉、該輪之寫入皆失敗、該tag刪除失敗而該輪未再試，或行程於該輪第1次寫入之前結束
  *
  * 刪除防抖之補掃(每輪於主階段結束後執行，不論主階段是否取消；end事件於補掃結束後才發出)：以本輪之起始時刻(主階段開始前)判定tag是否到期，主階段之耗時不算進容許時間，於主階段執行期間才到期者留待下一輪；本輪才寫入之tag不於同輪釋放。tag已到期、完整任務已不存在且觸發任務仍在者，移除觸發任務並刪除tag(刪tag失敗時還原觸發任務下輪重試)；觸發任務已不在而確知兩份數據皆無該主鍵者，只刪除tag。本輪最新數據仍有之主鍵一律略過：來源仍有之項目，不論何種原因皆不於補掃移除其觸發任務。本輪未取得最新數據者(funGetNew拋錯、回傳非陣列或空陣列，或主階段未執行)、最新數據之主鍵讀不全或比對不接受者，無從得知來源仍有哪些項目，該輪不釋放任何待刪項目(不移除觸發任務亦不刪除tag)
  *
@@ -137,7 +137,7 @@ let hashPending = '(pending)'
  * @param {Function} [opt.funRemove=null] 輸入當有資料需刪除時，需要連動處理之函數，接收該筆既有資料，可為async函數，須可重複執行；拋錯或reject時僅該筆失敗，其餘照常處理；未給予(undefined或null)時各筆視為成功，給了而非函數即reject(訊息'invalid opt.funRemove: must be a function')，預設null
  * @param {Function} [opt.funAfterStart=null] 輸入偵測程序剛開始啟動時，需要處理之函數，未給予(undefined或null)時不處理，給了而非函數即reject(訊息'invalid opt.funAfterStart: must be a function')，預設null
  * @param {Function} [opt.funBeforeEnd=null] 輸入偵測程序要結束前，需要處理之函數，不論前面各階段有無錯誤皆會呼叫，接收本輪結果物件{ success, failed, msgCancel }（格式見上方說明），可為async函數，未給予(undefined或null)時不處理，給了而非函數即reject(訊息'invalid opt.funBeforeEnd: must be a function')，預設null
- * @param {Number} [opt.timeToleranceRemove=0] 輸入刪除任務之防抖時長，單位ms，須為非負整數(數字字串如'60000'亦可，轉為數值使用)，預設0，代表不使用；funRemove於偵測到缺漏之當輪即呼叫，本選項只延後移除觸發任務之紀錄；補掃於每輪主階段結束後執行，以該輪之起始時刻判定是否到期，本輪寫入之tag一律於下一輪或其後釋放(tag之時間只到秒並捨去不足1秒者，故寫入至釋放之間隔可能較本值短，短少不到1秒)；給了而無效('1h'、小數、負數、Infinity、'0x10'等)本函數回傳之Promise即reject，Error訊息為'invalid opt.timeToleranceRemove: must be a non-negative integer'，不得靜默變成0(關閉防抖)或超大值(待刪永不執行)；使用時各刪除tag檔(位於fdTagRemove第1層，檔名為主鍵值)逐一檢查，單一tag失敗(檔名不合主鍵值規則、內容不可解析、時間缺漏或無效、讀取或刪除失敗、任務狀態紀錄讀寫失敗)記錄error事件(eventNameProcCoreRetake，欄位含主鍵、from: 'debounce'與msg，時間缺漏或無效之msg為固定詞彙'invalid time in tag file'、內容非JSON者為'invalid json in tag file'、讀取失敗者為'failed to read tag file'、tag檔刪除失敗者為'failed to delete tag file'，皆不帶檔案內容與路徑)後續處理其他tag；tag資料夾無法列舉時記錄1筆無主鍵之error事件(msg為'failed to read tag folder')，失敗之tag檔保留原狀(不刪除、不改寫)且不移除其觸發任務，每輪重新回報，須由使用者修正或移除該檔；tag檔內容為{ time, hash }(檔首可帶1個BOM)，time須為YYYY-MM-DDTHH:mm:ss加Z或±HH:mm之字串。待刪之項目再次出現於最新數據時，於取得最新數據後隨即刪除其tag檔(不讀取內容)而取消待刪，不論其後取既有數據、比對與funAdd是否成功，其後再缺漏者由該次缺漏起算(無法取消之情形見上述取消待刪)；未取得最新數據或其無法供比對之輪不取消亦不重新起算
+ * @param {Number} [opt.timeToleranceRemove=0] 輸入刪除任務之防抖時長，單位ms，須為非負整數(數字字串如'60000'亦可，轉為數值使用)，預設0，代表不使用；funRemove於偵測到缺漏之當輪即呼叫，本選項只延後移除觸發任務之紀錄；補掃於每輪主階段結束後執行，以該輪之起始時刻判定是否到期，本輪寫入之tag一律於下一輪或其後釋放(tag之時間只到秒並捨去不足1秒者，故寫入至釋放之間隔可能較本值短，短少不到1秒)；給了而無效('1h'、小數、負數、Infinity、'0x10'等)本函數回傳之Promise即reject，Error訊息為'invalid opt.timeToleranceRemove: must be a non-negative integer'，不得靜默變成0(關閉防抖)或超大值(待刪永不執行)；使用時各刪除tag檔(位於fdTagRemove第1層，檔名為主鍵值)逐一檢查，單一tag失敗(檔名不合主鍵值規則、內容不可解析、時間缺漏或無效、狀態讀不到、讀取或刪除失敗、任務狀態紀錄讀寫失敗)記錄error事件(eventNameProcCoreRetake，欄位含主鍵、from: 'debounce'與msg，時間缺漏或無效之msg為固定詞彙'invalid time in tag file'、內容非JSON者為'invalid json in tag file'、讀取失敗者為'failed to read tag file'、狀態讀不到者為'failed to read the state of a tag file'、tag檔刪除失敗者為'failed to delete tag file'，皆不帶檔案內容與路徑)後續處理其他tag；tag資料夾無法列舉時記錄1筆無主鍵之error事件(msg為'failed to read tag folder')，失敗之tag檔保留原狀(不刪除、不改寫)且不移除其觸發任務，每輪重新回報，須由使用者修正或移除該檔；tag檔內容為{ time, hash }(檔首可帶1個BOM)，time須為YYYY-MM-DDTHH:mm:ss加Z或±HH:mm之字串。待刪之項目再次出現於最新數據時，於取得最新數據後隨即刪除其tag檔(不讀取內容)而取消待刪，不論其後取既有數據、比對與funAdd是否成功，其後再缺漏者由該次缺漏起算(無法取消之情形見上述取消待刪)；未取得最新數據或其無法供比對之輪不取消亦不重新起算
  * @param {String} [opt.eventNameProcCallfunGetNew='proc-callfun-getNew'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-callfun-getNew'
  * @param {String} [opt.eventNameProcCallfunGetCurrent='proc-callfun-getCurrent'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-callfun-getCurrent'
  * @param {String} [opt.eventNameProcCompare='proc-compare'] 輸入觸發事件與紀錄log事件名稱字串，預設'proc-compare'
@@ -557,11 +557,11 @@ let WDataScheduler = async(opt = {}) => {
     //msgInvalidTagName, 主鍵值不可作為刪除tag檔名時之固定訊息(不帶主鍵值)
     let msgInvalidTagName = 'invalid key value for tag file'
 
-    //getFpTag, 以主鍵值組tag檔路徑; 主鍵值須可作為單一檔名(wsemi isFileName, 依執行平台之規則)且組得之路徑嚴格位於tag資料夾內(wsemi isPathInside), 不合者拋固定訊息, 呼叫端不得對任何tag檔讀寫或刪除
+    //getFpTag, 以主鍵值組tag檔路徑; 主鍵值須可作為單一檔名(wsemi isFileName, 依執行平台之規則; win32Strict使Windows另拒保留裝置名與尾端點或空白者, 此類tag寫不出, 須於此先列為失敗)且組得之路徑嚴格位於tag資料夾內(wsemi isPathInside), 不合者拋固定訊息, 呼叫端不得對任何tag檔讀寫或刪除
     let getFpTag = (fdTag, fn) => {
 
         //check
-        if (!isFileName(fn)) {
+        if (!isFileName(fn, { win32Strict: true })) {
             throw new Error(msgInvalidTagName)
         }
 
@@ -590,14 +590,25 @@ let WDataScheduler = async(opt = {}) => {
     //msgTagNameConflict, tag資料夾內已有只差大小寫之他鍵tag(不分大小寫之檔案系統上兩主鍵指向同一檔)時之固定訊息(不帶主鍵值)
     let msgTagNameConflict = 'tag file of another key differs only by letter case'
 
-    //getTagState, 主鍵值fn之tag狀態, 以資料夾內之實際檔名與主鍵逐字相等為準(不分大小寫之檔案系統上, 路徑存在不代表是自己之tag): 'own'(有逐字相同檔名之tag檔)、'none'(無)、'other'(該路徑已有檔案, 但實際檔名與主鍵只差大小寫, 屬他鍵之tag, 不得刪除或覆寫); 主鍵值不合檔名規則者拋固定訊息(getFpTag); namesTag為已列舉之實際檔名集合, 供逐一判定多個主鍵者共用, 未給時即時列舉
+    //msgReadTagState, tag檔之狀態讀不到(權限、占用、開檔數過多等)時之固定訊息(不帶主鍵值與路徑)
+    let msgReadTagState = 'failed to read the state of a tag file'
+
+    //getTagState, 主鍵值fn之tag狀態, 以資料夾內之實際檔名與主鍵逐字相等為準(不分大小寫之檔案系統上, 路徑存在不代表是自己之tag): 'own'(有逐字相同檔名之tag檔)、'none'(無, 含名稱或路徑超過檔案系統上限而不可能存在者)、'other'(該路徑已有檔案, 但實際檔名與主鍵只差大小寫, 屬他鍵之tag, 不得刪除或覆寫); 主鍵值不合檔名規則者拋固定訊息(getFpTag); 狀態讀不到者拋固定訊息(系統錯誤碼設於code), 不得當成'none', 否則待刪中之tag會被重寫、他鍵之tag會被覆寫, 或tag未刪而回報已釋放; namesTag為已列舉之實際檔名集合, 供逐一判定多個主鍵者共用, 未給時即時列舉
     let getTagState = (fdTag, fn, namesTag = null) => {
 
         //fp
         let fp = getFpTag(fdTag, fn)
 
-        //check, 路徑上無檔案
-        if (!fsIsFile(fp)) {
+        //rKind, 該路徑目前之種類(不跟進連結)
+        let rKind = fsGetEntryKind(fp)
+
+        //check, 名稱或路徑超過檔案系統上限者不可能已有tag檔, 重試亦不會改變, 視為無tag; 主鍵值來自使用端數據, 當成讀不到會使該主鍵每輪皆失敗而funRemove永不被呼叫
+        if (get(rKind, 'error.code') === 'ENAMETOOLONG') {
+            return 'none'
+        }
+
+        //check, 路徑上無檔案(不存在, 或為資料夾、連結等檔案以外之種類)
+        if (chkFsResult(rKind, msgReadTagState) !== 'file') {
             return 'none'
         }
 
@@ -1021,21 +1032,22 @@ let WDataScheduler = async(opt = {}) => {
                     continue
                 }
 
-                //tagState, 主鍵值不可作為tag檔名者不處理; 惟變更階段對其照常寫紀錄(不涉及tag), 所留之註記值須補齊
-                let tagState = 'none'
-                if (timeToleranceRemove > 0) {
-                    try {
-                        tagState = getTagState(fdTagRemove, id, names)
-                    }
-                    catch (err) {
-                        if (!isPending || !kpBoth.has(id)) {
-                            continue
-                        }
-                    }
+                //check, 不在兩份數據且兩紀錄皆無者(只有tag資料夾內之項目)無處置, 不查詢檔案; 其釋放由補掃判定
+                if (!kpBoth.has(id) &amp;&amp; !hasActual &amp;&amp; !hasTrigger) {
+                    continue
                 }
-                let hasTag = tagState === 'own'
+
+                //useTag, 是否查詢tag; 主鍵值不可作為tag檔名者不處理, 惟變更階段對其照常寫紀錄(不涉及tag), 所留之註記值須補齊
+                let useTag = timeToleranceRemove > 0 &amp;&amp; isTagKey(fdTagRemove, id)
+                if (timeToleranceRemove > 0 &amp;&amp; !useTag &amp;&amp; (!isPending || !kpBoth.has(id))) {
+                    continue
+                }
 
                 try {
+
+                    //tagState, 狀態讀不到者拋錯, 該主鍵本輪不處理(紀錄與tag皆不動), 下輪再試
+                    let tagState = useTag ? getTagState(fdTagRemove, id, names) : 'none'
+                    let hasTag = tagState === 'own'
 
                     if (kpBoth.has(id)) {
 
@@ -1889,7 +1901,7 @@ export default WDataScheduler
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 24 2026 20:12:15 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 27 2026 18:58:03 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
