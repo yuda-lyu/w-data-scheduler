@@ -7,7 +7,7 @@ import { pending } from './tools/tagCell.mjs'
 
 
 //規格對應(R-09, 刪除tag之檔名檢查; 啟用刪除防抖timeToleranceRemove>0時主鍵值用作tag檔名):
-//  N1. 主鍵值不可作為單一檔名(wsemi isFileName, 依執行平台: 各平台拒'/'、反斜線、'.'、'..'、NUL; Windows另拒冒號、< > " | ? *與控制字元)者該項列failed(固定訊息'failed to update task state'), error事件msg為固定詞彙'invalid key value for tag file'(不帶主鍵值)
+//  N1. 主鍵值不可作為單一檔名(wsemi isFileName傳win32Strict, 依執行平台: 各平台拒'/'、反斜線、'.'、'..'、NUL; Windows另拒冒號、< > " | ? *與控制字元, 以及尾端為點或空白者與保留裝置名〔含加副檔名者如'nul.txt'〕)者該項列failed(固定訊息'failed to update task state'), error事件msg為固定詞彙'invalid key value for tag file'(不帶主鍵值)
 //  N2. 不合之項不寫不刪任何tag檔(含跳出tag資料夾之路徑與NTFS資料流之寫法), 亦不更新任務狀態
 //  N3. 單項不合不取消本輪, 其餘項(含合法項)照常處理; funAdd、funRemove仍照常呼叫
 //  N4. 未啟用刪除防抖時不檢查主鍵值; 變更(modify)不使用tag, 不檢查
@@ -36,6 +36,9 @@ describe('tagName', function() {
 
     //badWin, 僅Windows規則不合
     let badWin = ['a<b', 'a>b', 'a"b', 'a|b', 'a?b', 'a*b', 'a:b', 'a\tb', 'a\u0001b', 'a\u001fb']
+
+    //badWinName, 僅Windows規則不合之保留裝置名與尾端點或空白者; Node可照字面建立而其他程式開不了或刪不掉, 故不用於注入linux而會寫檔之案(不在Windows主機建出此類檔)
+    let badWinName = ['CON', 'nul', 'Com1', 'nul.txt', 'x.', 'x ']
 
     //good, 合法主鍵值(含空白、'..'起首之一般名稱、數字); 不含尾端點或空白者與保留裝置名(Node照字面建立, 測試夾具不建立此類檔)
     let good = ['ok', 'a b', '..a', 'a.b', 'a&b', 'a\'b', 'a#b', 'a%2Fb', '中文', 'a\u007fb', 123]
@@ -206,19 +209,19 @@ describe('tagName', function() {
     })
 
     it('注入win32: 刪除階段, 各平台與Windows規則之不合項失敗, 合法項照常, 不取消本輪', async function() {
-        await withPlatform('win32', () => tableDel('winDel', [...badBasic, ...badWin]))
+        await withPlatform('win32', () => tableDel('winDel', [...badBasic, ...badWin, ...badWinName]))
     })
 
     it('注入win32: 新增階段, 各平台與Windows規則之不合項失敗, 合法項照常, 不取消本輪', async function() {
-        await withPlatform('win32', () => tableAdd('winAdd', [...badBasic, ...badWin]))
+        await withPlatform('win32', () => tableAdd('winAdd', [...badBasic, ...badWin, ...badWinName]))
     })
 
     it('執行平台為Windows(不注入): 預設平台規則即Windows規則', async function() {
         if (process.platform !== 'win32') {
             this.skip()
         }
-        await tableDel('hostDel', [...badBasic, ...badWin])
-        await tableAdd('hostAdd', [...badBasic, ...badWin])
+        await tableDel('hostDel', [...badBasic, ...badWin, ...badWinName])
+        await tableAdd('hostAdd', [...badBasic, ...badWin, ...badWinName])
     })
 
     it('注入linux: 各平台規則之不合項仍失敗, 僅Windows不合之字元不被名稱檢查擋下', async function() {
@@ -396,7 +399,7 @@ describe('tagName', function() {
     }
 
     //fakes, 不含':'與分隔字元(列舉函數以path解析名稱)
-    let fakes = ['x<y', 'a|b', 'q?r']
+    let fakes = ['x<y', 'a|b', 'q?r', 'CON', 'x.']
 
     it('注入win32: 補掃遇不合之tag檔名記error事件(固定訊息)並續行, 到期之tag照常釋放', async function() {
         let s = await prepareDue('retakeWin')

@@ -9,7 +9,7 @@ import { withDate } from './tools/mockEnv.mjs'
 
 
 //規格對應(R-11 3, 殘留之舊tag):
-//  K1. 項目再現時未能刪除其tag者(收斂步驟與新增階段兩次刪除皆被拒、皆未能判得該tag, 或第1次刪除被拒而行程於寫入紀錄後第2次刪除前中止), 狀態為'111'; 其後一輪該項目仍在兩份數據者由收斂步驟釋放該tag; 其後真正缺漏時(不論該tag是否已釋放), tag之時間為該輪, 須等滿容許時間才釋放
+//  K1. 項目再現時未能刪除其tag者(取消待刪與新增階段兩次刪除皆被拒、皆讀不到該tag之狀態, 或第1次刪除被拒而行程於寫入紀錄後第2次刪除前中止), 狀態為'111'; 其後一輪該項目仍在兩份數據者由收斂步驟釋放該tag; 其後真正缺漏時(不論該tag是否已釋放), tag之時間為該輪, 須等滿容許時間才釋放
 //  K2. 重寫先於移除完整任務; 重寫失敗或讀取完整任務紀錄失敗者該項失敗, tag與兩紀錄不變, 下一輪重試
 //  K3. 完整任務已不在者(待刪中之tag)不重寫, 依原時間到期
 //  K4. 重寫時發出與新建相同之add-tag事件
@@ -86,7 +86,7 @@ describe('leftTag', function() {
             name: '讀取tag檔之狀態被拒',
             tag: 'stat',
             back: async (fd, t) => {
-                //wsemi之檔案判定於無法取得狀態時視為無該檔; 使該輪對tag檔之狀態讀取(收斂步驟與新增階段各1次)皆失敗
+                //使該輪對tag檔之狀態讀取(取消待刪、新增階段與補掃各1次)皆失敗: 讀不到者不得當成沒有tag, 該項失敗, 補掃亦記錄(R-14)
                 let ori = fs.lstatSync
                 let fp = path.resolve(fpTagOf(fd))
                 let hit = 0
@@ -100,8 +100,12 @@ describe('leftTag', function() {
                 let r = await withFail(() => {
                     fs.lstatSync = ori
                 }, () => at(t, fd, 'add'))
-                assert.ok(hit >= 2, 'the injection is reached')
-                assert.strict.deepEqual(brief(r).success.add, [id])
+                assert.strict.equal(hit, 3, 'the injection is reached')
+                assert.strict.deepEqual(brief(r).failed, [`add:${id}:${msgState}`])
+                assert.strict.deepEqual(r.msLog.error, [
+                    { event: 'proc-add-callfun-add', id, code: 'EPERM', msg: 'failed to read the state of a tag file' },
+                    { event: 'proc-coreRetake', id, from: 'debounce', code: 'EPERM', msg: 'failed to read the state of a tag file' },
+                ])
             },
         },
         {

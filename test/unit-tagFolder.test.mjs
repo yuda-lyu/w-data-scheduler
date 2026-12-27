@@ -81,20 +81,20 @@ describe('tagFolder', function() {
         return err
     }
 
-    it('位置為檔案: 拒絕, 無code, 該檔不變', async function() {
+    it('位置為檔案: 拒絕, code為ENOTDIR, 該檔不變', async function() {
         let fd = newCase('file')
         fs.writeFileSync(`${fd}/isFileX`, 'data', 'utf8')
         let err = await rejectOf(fd, `${fd}/isFileX`)
-        assert.strict.equal(err.code, undefined)
+        assert.strict.equal(err.code, 'ENOTDIR')
         assert.strict.equal(fs.readFileSync(`${fd}/isFileX`, 'utf8'), 'data')
     })
 
-    it('懸空之連結: 拒絕, 無code, 不建立其目標', async function() {
+    it('懸空之連結: 拒絕, code為ENOTDIR, 不建立其目標', async function() {
         let fd = newCase('dangling')
         await withLinks([[`${fd}/linkX`, `${fd}/target`, `${fd}/moved`]], async () => {
             fs.renameSync(`${fd}/target`, `${fd}/moved`)
             let err = await rejectOf(fd, `${fd}/linkX`)
-            assert.strict.equal(err.code, undefined)
+            assert.strict.equal(err.code, 'ENOTDIR')
             assert.strict.equal(fs.existsSync(`${fd}/target`), false)
         })
     })

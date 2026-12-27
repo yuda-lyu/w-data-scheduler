@@ -157,11 +157,11 @@ describe('optDefault', function() {
             return ori.call(fs, p, ...args)
         }
 
-        it('資料夾既有而判定(statSync)遇EIO: reject固定訊息, 無code, 不帶路徑', async function() {
+        it('資料夾既有而statSync遇EIO: 資料夾是否互相獨立無從判定, reject固定訊息, 無code, 不帶路徑', async function() {
             let fd = newCase('statFailExist')
             fs.mkdirSync(`${fd}/tagRemove`)
             let err = await rejectWith(fd, 'statSync', statFail)
-            assert.strict.equal(err.message, 'invalid fdTagRemove: can not be created or used as a folder')
+            assert.strict.equal(err.message, 'invalid working folders: they must be paths whose real location can be read')
             assert.strict.equal('code' in err, false)
             assert.ok(!String(err.stack).includes('tagRemove'), 'no path in the error')
         })

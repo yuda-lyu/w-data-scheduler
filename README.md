@@ -165,6 +165,31 @@ ev.on('end', (r) => {
 
 ## Breaking changes
 
+### On Windows, more key values can not be used as delete tag file names
+Applies to the release after 1.0.105. Only with `timeToleranceRemove > 0` on Windows. Requires `wsemi` 1.9.128 or later.
+
+- **Before**: a key value that is a reserved device name (`CON`, `NUL`, `COM1`, also with an extension such as `nul.txt`) or ends with a dot or a space was accepted. Its tag was written to a file that other programs on Windows may not be able to open or delete.
+- **Now**: such a key value is handled like the other invalid ones: `funAdd` / `funRemove` are still called, but the item fails (`failed to update task state`; the `error` event carries `invalid key value for tag file`), its task records are not updated and no tag file is read, written or deleted. The other items are processed.
+- **Migration**: encode such key values in `funGetNew` and `funGetCurrent` (changing a key value makes the item appear as removed and added again). A tag file of such a name that an earlier version left in `fdTagRemove` is reported in every round and kept; delete it by hand, for example with `fsDeleteFile` of `wsemi`.
+
+### The rejection for an unusable `fdTagRemove` carries `code` in more cases
+Applies to the release after 1.0.105. Only with `timeToleranceRemove > 0`. Requires `wsemi` 1.9.128 or later.
+
+- **Before**: `invalid fdTagRemove: can not be created or used as a folder` had no `code` when `fdTagRemove` is a file or a link without a target. When the system could not read the state of an existing `fdTagRemove`, the same message was used, also without `code`.
+- **Now**: a file or a link without a target is rejected with the same message and `code` `ENOTDIR`. When the system can not read the state of an existing `fdTagRemove`, the promise rejects with `invalid working folders: they must be paths whose real location can be read`, as it already did for a folder that the call created.
+- **Migration**: nothing to change, unless you read the message or `code` of that rejection.
+
+### A tag file whose state can not be read is no longer taken as missing
+Applies to the release after 1.0.105. Only with `timeToleranceRemove > 0`.
+
+- **Before**: when the system could not tell the state of a tag file (for example no permission, or the file is in use), the tag was taken as missing. The tag of a pending removal could then be written again with the current time, so that the removal had to wait again; the tag of another key that differs only by letter case could be overwritten; `funRemove` could be called although such a tag existed; and a tag could be reported with `release-tag` while it was still there.
+- **Now**: the tag is neither written nor deleted in that round, and the failure is reported with the fixed message `failed to read the state of a tag file` (without the key and the path; the system error code is in `code`). The other items are processed as usual, and the next round tries again.
+  - Delete and add stages: the item fails with `failed to update task state`. When the state can not be read before `funRemove`, `funRemove` is not called.
+  - Retake, and the step that brings the task records in line with your data: a `proc-coreRetake` `error` event with the key. The tag and the trigger record are kept.
+  - A tag file that really does not exist is handled as before.
+  - A key that makes the name or the path of its tag file longer than the file system allows can not have a tag file. It is taken as having no tag, not as a tag that can not be read, so `funAdd` and `funRemove` are called as before. After `funRemove` the tag can not be written: the item fails with `failed to update task state`, its task records are kept, and an `error` event with `failed to write tag file` is reported in every round. Use shorter keys when you need the readers of `fdTaskCpSrc` to receive such removals.
+- **Migration**: nothing to change. If you compare the whole list of events or read `failed`, allow these failures; the item is handled in a later round, once the state can be read.
+
 ### After a failed write, the task records are brought back in line with your data
 Applies to the release after 1.0.104. Also with `timeToleranceRemove` 0, unless a point says otherwise.
 
