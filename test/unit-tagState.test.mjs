@@ -487,6 +487,22 @@ describe('tagState', function() {
             same([q.calls, q.success.add, q.failed, q.errors], [[`add ${long}`], [long], [], []], 'round 4: added again')
         })
 
+        //S6, 完整任務不在而只有觸發任務者: 仍視為無tag而須新建, 寫不入者不得列入成功
+        it(`主鍵過長(${c.name})而只有觸發任務紀錄: 寫不入tag, 該項失敗而不列入成功`, async function() {
+            let fd = newCase(`${c.tag}-001`)
+            let long = c.id
+            seedAt(fd, '001', tBase, long)
+            let world = mkWorld(false, true, long)
+
+            let { r } = await c.wrap(() => roundAt(tBase + 1000, fd, world))
+
+            //案名與訊息不內插主鍵(過長), 以ok比對
+            assert.ok(isDeepStrictEqual(world.calls, [`remove ${long}`]), 'funRemove is called once')
+            assert.equal(r.endArg.success.remove.length, 0)
+            assert.ok(isDeepStrictEqual(r.endArg.failed, [{ id: long, mode: 'remove', event: evRemove, msg: msgState }]), 'the key is listed in failed')
+            assert.equal(stateOf(fd, long), '001')
+        })
+
     }
 
     //S4

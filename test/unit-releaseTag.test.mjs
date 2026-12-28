@@ -6,7 +6,7 @@ import { dirsOf, hasTrigger, runRound } from './tools/runScheduler.mjs'
 
 
 //規格對應(R-04, 待刪項目再次出現時之tag釋放):
-//  A1. 待刪項目再次出現而funAdd成功時, 其刪除tag直接刪除(不讀取內容, 內容無法判讀者亦然): 該項列success.add, 發release-tag與done, 無失敗
+//  A1. 待刪項目再次出現而funAdd成功時, 其刪除tag直接刪除(內容無法判讀或讀不到者亦然; 內容標明為他來源者除外, 見unit-tagSource): 該項列success.add, 發release-tag與done, 無失敗
 //  A2. 其後之輪不再有該tag之任何錯誤
 //  A3. funAdd失敗時tag仍已刪除(項目已再現, 待刪即取消), 觸發任務保留
 //  A4. 刪除失敗(收斂步驟與新增階段各試1次皆失敗)依既有處置: 該項列failed(固定訊息'failed to update task state'), error事件msg為固定訊息'failed to delete tag file'(系統錯誤碼設於事件與紀錄之code), tag保留; 可刪除後下一輪成功
@@ -72,7 +72,7 @@ describe('releaseTag', function() {
         })
     })
 
-    it('釋放時不讀取tag內容: 讀取該tag檔會拋錯時亦照常刪除', async function() {
+    it('釋放不以tag內容讀得到為條件: 讀取該tag檔會拋錯時亦照常刪除', async function() {
         let s = await prepare('noRead', 'x')
         let ori = fs.readFileSync
         fs.readFileSync = function(...args) {

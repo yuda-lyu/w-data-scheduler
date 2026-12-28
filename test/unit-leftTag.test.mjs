@@ -3,7 +3,7 @@ import path from 'path'
 import { spawn } from 'child_process'
 import w from 'wsemi'
 import assert from 'assert'
-import { dirsOf } from './tools/runScheduler.mjs'
+import { dirsOf, recordsOf } from './tools/runScheduler.mjs'
 import { keyCell as id, seed, stateOf, round, brief, failOn, isTagFile, isActualRecord, fpTagOf, timeToleranceCell } from './tools/tagCell.mjs'
 import { withDate } from './tools/mockEnv.mjs'
 
@@ -70,6 +70,31 @@ describe('leftTag', function() {
             cp.on('close', (code) => resolve({ code, out }))
         })
     }
+
+    //是否為殘留之tag以呼叫funRemove前之主鍵判定(R-03 9): 函數改動所收數據之主鍵者, 不得以改動後主鍵之完整任務判定
+    it('funRemove改動所收數據之主鍵: 殘留之tag仍以該輪時刻重寫, 待刪中之tag仍不重寫', async function() {
+        for (let [label, keyTo, time] of [['111', 'none', t0 + 1000], ['101', 'keep', t0]]) {
+            let fd = newCase(`changed-${label}`)
+            await at(t0, fd, 'add')
+            await at(t0, fd, 'del')
+            let rec = recordsOf(fd)
+            if (label === '111') {
+                rec.actual.set(id, 'h')
+            }
+            rec.actual.set('keep', 'h')
+            rec.trigger.set('keep', 'h')
+            assert.strict.deepEqual([stateOf(fd), msOfTag(fd)], [label, t0])
+
+            let r = await at(t0 + 1000, fd, 'del', {
+                funRemove: async (v) => {
+                    v.id = keyTo
+                },
+            })
+            assert.strict.deepEqual([brief(r).failed, brief(r).success.remove], [[], [id]], label)
+            assert.strict.deepEqual([stateOf(fd), msOfTag(fd)], ['101', time], label)
+            assert.strict.equal(rec.actual.get('keep'), 'h', label)
+        }
+    })
 
     //lefts, 項目再現而未能刪除其tag之三條路徑
     let lefts = [

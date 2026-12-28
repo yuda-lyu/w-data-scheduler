@@ -244,7 +244,7 @@ describe('tagOrder', function() {
         let ev = r.msLog.info.filter((v) => v.event === 'proc-retake-remove')
         assert.strict.deepEqual(ev.map((v) => [v.id, v.from, v.msg]), [[id, 'debounce', 'add-tag']])
         let o = JSON.parse(fs.readFileSync(fpTagOf(fd), 'utf8'))
-        assert.strict.deepEqual(Object.keys(o), ['time', 'hash'])
+        assert.strict.deepEqual(Object.keys(o), ['time', 'hash', 'idSrc'])
         assert.strict.equal(o.hash, '')
         assert.ok(w.istimeTZ(o.time))
         assert.strict.deepEqual(r.msLog.error, [])

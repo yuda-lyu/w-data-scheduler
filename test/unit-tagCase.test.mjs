@@ -11,7 +11,8 @@ import { seed, round, brief, tagOld } from './tools/tagCell.mjs'
 //  C3. 刪除階段: 於呼叫funRemove之前判定, 不呼叫funRemove, 該項失敗(failed to update task state), error事件為固定訊息'tag file of another key differs only by letter case'(不帶主鍵值), 不覆寫他鍵之tag, 不移除該項之完整任務與觸發任務
 //  C4. 補掃補寫tag: 該位置已有他鍵之tag者不補寫
 //  C5. 區分大小寫之檔案系統之行為不變(路徑存在即實際檔名相同; 本機為不分大小寫者無法直接驗, 僅驗同大小寫之行為不變)
-//  本檔之C1至C4僅於不分大小寫之檔案系統(以本機實測判定)執行
+//  C6. 一輪內共用已列舉之檔名(R-02 1)者, 自己釋放tag後該檔名即不在其內: 他鍵於同一輪寫入只差大小寫之tag後, 仍依C1判定
+//  本檔之C1至C4與C6僅於不分大小寫之檔案系統(以本機實測判定)執行
 describe('tagCase', function() {
 
     this.timeout(120000)
@@ -116,20 +117,41 @@ describe('tagCase', function() {
             assert.strict.deepEqual(recOf(fd, 'A1'), ['', ''])
             assert.strict.deepEqual(recOf(fd, 'a1'), ['hA', 'hS'])
         })
+
+        //C6
+        it('同一輪: a1再現而釋放其tag, 其後A1刪除而寫入tag, a1之新增階段不釋放A1之tag', async function() {
+            let fd = newCase('release-then-other')
+            seed(fd, '101', 'a1')
+            seed(fd, '011', 'A1')
+            let keep = { id: 'keep', hash: 'h-keep' }
+            let r = await round(fd, 'add', {
+                funGetNew: async() => [keep, { id: 'a1', hash: 'h-a1' }],
+                funGetCurrent: async() => [keep, { id: 'A1', hash: 'h-A1' }],
+            }, 'a1')
+            assert.strict.deepEqual(brief(r).failed, [])
+            assert.strict.deepEqual(brief(r).errors, [])
+            assert.strict.deepEqual([brief(r).success.remove, brief(r).success.add], [['A1'], ['a1']])
+            assert.strict.deepEqual(fs.readdirSync(dirsOf(fd).fdTagRemove), ['A1'])
+            assert.strict.deepEqual(r.msLog.info.filter((v) => v.event === 'proc-add-callfun-add' && v.msg === 'release-tag').length, 1)
+        })
     })
 
     //C5, 同大小寫之行為(各平台皆執行)
     describe('同大小寫(各平台)', function() {
 
-        it('刪除階段: 自己之tag(實際檔名與主鍵相同)已存在時視為已有tag, 該項成功, tag原樣', async function() {
+        it('刪除階段: 自己之tag(實際檔名與主鍵相同)已存在時視為已有tag, 該項成功, 仍只有該tag', async function() {
             let fd = newCase('del-own')
             seed(fd, '111', 'a1')
-            let before = fs.readFileSync(`${dirsOf(fd).fdTagRemove}/a1`, 'utf8')
+            let before = JSON.parse(fs.readFileSync(`${dirsOf(fd).fdTagRemove}/a1`, 'utf8'))
             let r = await round(fd, 'del', {}, 'a1')
             assert.strict.deepEqual(brief(r).failed, [])
             assert.strict.deepEqual(brief(r).success.remove, ['a1'])
             assert.strict.deepEqual(fs.readdirSync(dirsOf(fd).fdTagRemove), ['a1'])
-            assert.strict.equal(fs.readFileSync(`${dirsOf(fd).fdTagRemove}/a1`, 'utf8'), before)
+            //完整任務仍在者其tag為前次殘留, 以現在時間重寫(R-11 3)
+            let after = JSON.parse(fs.readFileSync(`${dirsOf(fd).fdTagRemove}/a1`, 'utf8'))
+            assert.strict.deepEqual(Object.keys(after), ['time', 'hash', 'idSrc'])
+            assert.strict.equal(after.hash, '')
+            assert.ok(new Date(after.time) >= new Date(before.time), `the time of the tag is not earlier: ${before.time}, ${after.time}`)
             assert.strict.deepEqual(recOf(fd, 'a1'), ['', 'hS'])
         })
 

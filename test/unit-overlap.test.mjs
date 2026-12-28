@@ -20,7 +20,7 @@ describe('overlap', function() {
 
     let fdBase = './test/_tmp/overlap'
     let msgOverlap = 'another round is running with the same task record folders'
-    let resCanceled = { success: { add: [], modify: [], remove: [] }, failed: [], msgCancel: msgOverlap }
+    let resCanceled = { success: { add: [], modify: [], remove: [] }, failed: [], msgCancel: msgOverlap, compare: null }
 
     after(() => {
         w.fsDeleteFolder(fdBase)
@@ -68,7 +68,7 @@ describe('overlap', function() {
     //assertDone, 該輪照常執行並新增k
     let assertDone = async (s, name = '') => {
         assert.strict.equal(await s.waitEnd(3000), true, `${name}: end must be emitted`)
-        assert.strict.deepEqual(s.ends, [{ success: { add: ['k'], modify: [], remove: [] }, failed: [], msgCancel: '' }], name)
+        assert.strict.deepEqual(s.ends, [{ success: { add: ['k'], modify: [], remove: [] }, failed: [], msgCancel: '', compare: { numRemove: 0, numAdd: 1, numModify: 0, numSame: 1 } }], name)
     }
 
     //V1

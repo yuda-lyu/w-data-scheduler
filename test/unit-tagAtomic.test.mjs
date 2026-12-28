@@ -30,13 +30,13 @@ describe('tagAtomic', function() {
     let msgState = 'failed to update task state'
 
     //A1
-    it('刪除階段寫入之tag檔: 檔名為主鍵, 內容為{"time":now2str格式,"hash":""}(鍵序固定, 無空白)', async function() {
+    it('刪除階段寫入之tag檔: 檔名為主鍵, 內容為{"time":now2str格式,"hash":"","idSrc":來源識別}(鍵序固定, 無空白)', async function() {
         let fd = newCase('format')
         seed(fd, '011')
         let tBefore = Date.now()
         await round(fd, 'del')
         let raw = fs.readFileSync(fpTagOf(fd), 'utf8')
-        assert.ok(/^\{"time":"[^"]+","hash":""\}$/.test(raw), raw)
+        assert.ok(/^\{"time":"[^"]+","hash":"","idSrc":"[0-9a-f]{64}"\}$/.test(raw), raw)
         let o = JSON.parse(raw)
         assert.strict.equal(JSON.stringify(o), raw)
         assert.ok(w.istimeTZ(o.time), o.time)

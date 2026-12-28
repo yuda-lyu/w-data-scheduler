@@ -3,11 +3,12 @@ import get from 'lodash-es/get.js'
 import w from 'wsemi'
 import assert from 'assert'
 import { dirsOf, recordsOf, runRound } from './tools/runScheduler.mjs'
-import { keyCell as id, seed, dataOf, round, failOn, isTagFile, isActualRecord } from './tools/tagCell.mjs'
+import { keyCell as id, seed, stateOf, dataOf, round, failOn, isTagFile, isActualRecord } from './tools/tagCell.mjs'
 
 
 //規格對應(R-04, R-11; 使用端#刪除防抖): 刪除階段之任務狀態更新與診斷輸出, 變異驗證所補
 //  D1. 未啟用防抖(timeToleranceRemove未給或為0): 先移除觸發任務之紀錄後移除完整任務之紀錄, 不寫tag; 移除完整任務失敗者該項失敗, 完整任務仍在而下輪再試
+//  D3. 啟用防抖, 移除完整任務失敗: 回復所刪之tag為該主鍵本次新建者, 不受funRemove改動所收數據之主鍵影響(R-03 9)
 //  D2. 啟用防抖, 移除完整任務失敗且回復(刪除本次新建之tag)亦失敗: 原錯誤另記1筆error紀錄(事件名為刪除階段之事件、帶主鍵); useShowLog為true時以console輸出原錯誤(移除完整任務之錯誤), 為false時不輸出
 describe('delStage', function() {
 
@@ -68,6 +69,27 @@ describe('delStage', function() {
         assert.strict.deepEqual([r.endArg.success.remove, r.endArg.failed.map((v) => v.msg), recs()], [[], ['failed to update task state'], [true, false]])
         r = await runRound(fd, opt)
         assert.strict.deepEqual([r.endArg.success.remove, r.endArg.failed, recs()], [[id], [], [false, false]])
+    })
+
+    //D3
+    it('刪除階段移除完整任務失敗而funRemove改動所收數據之主鍵: 仍刪除本次新建之tag, 狀態回到該項處理前', async function() {
+        let fd = newCase('rollbackKey')
+        seed(fd, '011')
+        let restore = failOn('renameSync', isActualRecord(fd), 'ENOSPC')
+        let r = null
+        try {
+            r = await round(fd, 'del', {
+                funRemove: async (v) => {
+                    v.id = 'x'
+                },
+            })
+        }
+        finally {
+            restore()
+        }
+        assert.strict.deepEqual(r.endArg.failed, [{ id, mode: 'remove', event: 'proc-remove-callfun-remove', msg: 'failed to update task state' }])
+        assert.strict.deepEqual(fs.readdirSync(dirsOf(fd).fdTagRemove), [])
+        assert.strict.equal(stateOf(fd), '011')
     })
 
     //D2

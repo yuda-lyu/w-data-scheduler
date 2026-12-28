@@ -9,7 +9,7 @@ import { runRound } from './tools/runScheduler.mjs'
 //規格對應(R-10 未給之選項取預設, 未給時之行為不變; R-08 紀錄與tag資料夾建立失敗之固定訊息與code):
 //  D1. 三個資料夾未給時取預設位置(相對於cwd): 完整任務紀錄'./_taskCpActualSrc'、觸發任務紀錄'./_taskCpSrc', 未啟用刪除防抖時不建立'./_tagRemove'
 //  D2. 啟用刪除防抖(timeToleranceRemove>0)而fdTagRemove未給時取預設'./_tagRemove', 刪除階段之tag寫於其內
-//  D3. 啟用刪除防抖時tag資料夾之建立遇系統錯誤(不帶路徑): mkdirSync失敗者reject固定訊息, 該系統錯誤碼設於code; 既有之資料夾而statSync失敗者(無法判定為資料夾)reject固定訊息, 無code; 由本次新建而statSync失敗者, 三個資料夾是否互相獨立無從判定(R-08), reject該項檢查之固定訊息, 無code
+//  D3. 啟用刪除防抖時tag資料夾之建立遇系統錯誤(不帶路徑): mkdirSync失敗者reject固定訊息, 該系統錯誤碼設於code; 既有之資料夾而系統讀不到其狀態(lstatSync失敗)者reject同一固定訊息, 該系統錯誤碼設於code; lstatSync成功而其後之statSync失敗者(不論資料夾既有或本次新建), 三個資料夾是否互相獨立無從判定(R-08), reject該項檢查之固定訊息, 無code
 //  D1、D2 於專用資料夾內以cwd執行(測完還原cwd), 不在專案根目錄留下預設資料夾
 describe('optDefault', function() {
 
@@ -83,7 +83,7 @@ describe('optDefault', function() {
             //tag寫於預設資料夾內, 檔名為主鍵
             assert.strict.deepEqual(fs.readdirSync('./_tagRemove'), ['k'])
             let o = JSON.parse(fs.readFileSync('./_tagRemove/k', 'utf8'))
-            assert.strict.deepEqual(Object.keys(o), ['time', 'hash'])
+            assert.strict.deepEqual(Object.keys(o), ['time', 'hash', 'idSrc'])
             assert.strict.equal(o.hash, '')
         })
     })
@@ -165,6 +165,23 @@ describe('optDefault', function() {
             assert.strict.equal('code' in err, false)
             assert.ok(!String(err.stack).includes('tagRemove'), 'no path in the error')
         })
+
+        for (let code of ['EIO', 'EACCES']) {
+            it(`資料夾既有而系統讀不到其狀態(lstatSync遇${code}): reject固定訊息, 系統錯誤碼設於code, 不帶路徑`, async function() {
+                let fd = newCase(`lstatFail${code}`)
+                fs.mkdirSync(`${fd}/tagRemove`)
+                let err = await rejectWith(fd, 'lstatSync', (ori) => (p, ...args) => {
+                    if (isTarget(p)) {
+                        throw sysErr(code, p)
+                    }
+                    return ori.call(fs, p, ...args)
+                })
+                assert.strict.equal(err.message, 'invalid fdTagRemove: can not be created or used as a folder')
+                assert.strict.equal(err.code, code)
+                assert.ok(!String(err.stack).includes('tagRemove'), 'no path in the error')
+                assert.strict.deepEqual(fs.readdirSync(fd), ['tagRemove'], 'no other folder is created')
+            })
+        }
 
         it('資料夾由本次新建而statSync遇EIO: 資料夾是否互相獨立無從判定, reject固定訊息, 不帶路徑', async function() {
             let fd = newCase('statFailNew')

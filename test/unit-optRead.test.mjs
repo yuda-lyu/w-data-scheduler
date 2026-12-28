@@ -8,7 +8,7 @@ import { dirsOf, recordsOf, runRound } from './tools/runScheduler.mjs'
 //規格對應(R-10, 選項之讀取與檢測; wsemi getOptReader):
 //  O1. K3例外之鍵嚴格讀取, 給了而無效即reject(V19格式, 不帶輸入值), 未給(undefined、null)取預設:
 //      timeToleranceRemove(非負整數, 數字字串照收; '1h'、小數、負數、Infinity、'0x10'皆拒, 不得靜默變0或超大值)、keyId(非空字串)、
-//      fdTagRemove、fdTaskCpActualSrc、fdTaskCpSrc(非空白路徑字串)、funAdd、funModify、funRemove、funAfterStart、funBeforeEnd(函數; 給了而非函數不得視為未給)
+//      fdTagRemove、fdTaskCpActualSrc、fdTaskCpSrc(路徑字串; 非字串與空字串、只含空白、其中一段只含空白、含NUL字元四者各有固定訊息)、funAdd、funModify、funRemove、funAfterStart、funBeforeEnd(函數; 給了而非函數不得視為未給)
 //  O2. funGetNew、funGetCurrent為必須, 訊息為V19格式'invalid opt.<名>: must be a function'
 //  O3. 全部選項檢測通過後才建立任何資料夾(無效即reject時不建立任何資料夾)
 //  O4. 其餘選項(十一個事件名稱、useShowLog)無效取預設; 只讀opt之自有屬性(opt非一般物件時嚴格鍵reject)
@@ -164,15 +164,19 @@ describe('optRead', function() {
     })
 
     for (let key of ['fdTagRemove', 'fdTaskCpActualSrc', 'fdTaskCpSrc']) {
-        for (let bad of [123, [], ' ', '', {}, true, 0, '\t']) {
-            it(`${key}=${valueDesc(bad)}: 建構即reject, 不得靜默改用預設資料夾`, async function() {
+        for (let [bad, reason] of [
+            ...[123, [], '', {}, true, 0].map((v) => [v, 'must be a non-empty string']),
+            ...[' ', '\t', '\u3000'].map((v) => [v, 'must be a non-blank string']),
+            ...['./ ', 'a/ /b', 'a\\\t'].map((v) => [v, 'must not contain a blank path segment']),
+        ]) {
+            it(`${key}=${valueDesc(bad)}: 建構即reject(${reason}), 不得靜默改用預設資料夾`, async function() {
                 let fd = newCase(`${key}-${typeof bad}-${String(JSON.stringify(bad)).replace(/[^0-9a-z]/gi, '_')}`)
                 let s = optOf(fd, { [key]: bad })
                 let dirs = ['./_tagRemove', './_taskCpActualSrc', './_taskCpSrc']
                 let before = dirs.map((v) => fs.existsSync(v))
                 let err = await reject(s.opt)
                 try {
-                    assert.ok(new RegExp(`^invalid opt\\.${key}: must be a non-(empty|blank) string$`).test(err.message), err.message)
+                    assert.strict.equal(err.message, `invalid opt.${key}: ${reason}`)
                     assert.strict.deepEqual(dirs.map((v) => fs.existsSync(v)), before, 'no default folder created in the working directory')
                     assert.strict.deepEqual(s.calls, [])
                 }

@@ -3,13 +3,13 @@ import path from 'path'
 import w from 'wsemi'
 import assert from 'assert'
 import { dirsOf } from './tools/runScheduler.mjs'
-import { seed, stateOf, dataOf, itemOf, round, brief, fpTagOf } from './tools/tagCell.mjs'
+import { seed, stateOf, dataOf, itemOf, round, brief, fpTagOf, failOn, isActualRecord, tagOld } from './tools/tagCell.mjs'
 import { withFsFail } from './tools/mockEnv.mjs'
 
 
 //規格對應(R-09 2、8, R-11 3, 刪除階段之tag狀態判定時點):
 //  P1. 啟用刪除防抖時, 呼叫funRemove之前先判定: tag資料夾無法列舉或已消失(不論該主鍵有無tag), 或同位置有只差大小寫之他鍵tag者, 該項失敗且不呼叫funRemove, 任務狀態與tag不變; 原因排除後下輪即成功
-//  P1之1. 該判定之列舉每輪只做1次, 各主鍵共用其結果; 列舉失敗時該輪各刪除項皆失敗, 下輪重試
+//  P1之1. 該判定之列舉每輪只做1次, 各主鍵共用其結果(已有tag者亦同; 其後由本輪寫入或刪除tag者同步更新, 不重新列舉), 補掃另列舉1次; 列舉失敗時該輪各刪除項皆失敗, 下輪重試
 //  P2. funRemove之後再判定一次: 執行期間才出現之他鍵tag不得覆寫, 該項失敗
 //  P3. 主鍵值不可作為tag檔名者funRemove照常呼叫, 該項失敗
 //  P4. 未啟用刪除防抖時不判定
@@ -149,8 +149,8 @@ describe('delPrecheck', function() {
     //P1之1, 列舉次數
     let keysMany = ['k1', 'k2', 'k3']
 
-    //delMany, 三筆皆缺漏之一輪; nFail為自第1次起連續失敗之列舉次數; 回傳funRemove收到之主鍵、列舉tag資料夾之總次數與第1次呼叫funRemove時之次數
-    let delMany = async (fd, nFail) => {
+    //delMany, 三筆皆缺漏之一輪; nFail為連續失敗之列舉次數, 自第nOk+1次起; 回傳funRemove收到之主鍵、列舉tag資料夾之總次數與第1次呼叫funRemove時之次數
+    let delMany = async (fd, nFail, nOk = 0) => {
         let ori = fs.readdirSync
         let fdTag = path.resolve(dirsOf(fd).fdTagRemove)
         let num = 0
@@ -158,7 +158,7 @@ describe('delPrecheck', function() {
         fs.readdirSync = function(...args) {
             if (path.resolve(String(args[0])) === fdTag) {
                 num++
-                if (num <= nFail) {
+                if (num > nOk && num <= nOk + nFail) {
                     throw Object.assign(new Error('EIO: mock'), { code: 'EIO' })
                 }
             }
@@ -189,6 +189,63 @@ describe('delPrecheck', function() {
         assert.strict.equal(o.numAtRemove, 1, 'listed once before the first funRemove')
         assert.strict.equal(o.num, 2, 'once for the delete stage and once for the retake')
         assert.strict.deepEqual(keysMany.map((id) => stateOf(fd, id)), ['101', '101', '101'])
+    })
+
+    //各主鍵已有tag者之判定須比對實際檔名, 亦共用該次列舉之結果
+    for (let [name, label, end] of [['待刪中', '101', '101'], ['前次殘留', '111', '101']]) {
+        it(`多筆皆已有tag(${name}): 整輪只列舉2次(刪除階段與補掃各1次), 不隨tag個數增加, 其後之輪亦同`, async function() {
+            let fd = newCase(`listOnceTag${label}`)
+            for (let id of keysMany) {
+                seed(fd, label, id)
+            }
+            for (let i = 0; i < 2; i++) {
+                let o = await delMany(fd, 0)
+                assert.strict.deepEqual([o.called, o.failed], [keysMany, []])
+                assert.strict.deepEqual([o.numAtRemove, o.num], [1, 2], `round ${i}`)
+                assert.strict.deepEqual(keysMany.map((id) => stateOf(fd, id)), [end, end, end])
+            }
+        })
+    }
+
+    it('已有tag之刪除項: 列舉於第1次成功後才失敗者不影響刪除階段, 只由補掃記錄1筆', async function() {
+        let fd = newCase('listLater')
+        for (let id of keysMany) {
+            seed(fd, '101', id)
+        }
+        let o = await delMany(fd, 99, 1)
+        assert.strict.deepEqual([o.called, o.failed, o.success.remove], [keysMany, [], keysMany])
+        assert.strict.deepEqual(o.r.msLog.error, [{ event: 'proc-coreRetake', code: 'EIO', msg: 'failed to read tag folder' }])
+    })
+
+    it('同輪先後寫入再刪除tag(新建tag後移除完整任務失敗): 還原所用之判定不重新列舉, tag不殘留', async function() {
+        let fd = newCase('listRestore')
+        for (let id of keysMany) {
+            seed(fd, '011', id)
+        }
+        let restore = failOn('renameSync', isActualRecord(fd), 'ENOSPC')
+        let o = null
+        try {
+            o = await delMany(fd, 0)
+        }
+        finally {
+            restore()
+        }
+        assert.strict.deepEqual(o.failed, keysMany.map((id) => `remove:${id}:${msgState}`))
+        assert.strict.deepEqual([o.numAtRemove, o.num], [1, 2])
+        assert.strict.deepEqual(keysMany.map((id) => stateOf(fd, id)), ['011', '011', '011'])
+    })
+
+    it('刪除階段之列舉後才由他處放入之到期tag: 補掃重新列舉, 於同一輪釋放', async function() {
+        let fd = newCase('sweep-relist')
+        seed(fd, '011')
+        let r = await round(fd, 'del', {
+            funRemove: async () => {
+                seed(fd, '001', 'x')
+                fs.writeFileSync(fpTagOf(fd, 'x'), tagOld, 'utf8')
+            },
+        })
+        assert.strict.deepEqual([brief(r).failed, brief(r).errors], [[], []])
+        assert.strict.deepEqual([stateOf(fd), stateOf(fd, 'x')], ['101', '000'])
     })
 
     it('多筆而該次列舉失敗: 各筆皆失敗且不呼叫funRemove, 不逐筆重試列舉; 下一輪全部成功', async function() {

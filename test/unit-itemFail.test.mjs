@@ -11,7 +11,8 @@ import { pending } from './tools/tagCell.mjs'
 //  I1. funRemove、funAdd、funModify任一項失敗(同步拋錯、回傳之Promise被reject, 或其後任務狀態更新失敗)不中止本輪, 其餘項(同階段與其後階段)照常處理, 不發出cancel-stage-main與cancel-stage-beforeEnd
 //  I2. 各失敗項發出1筆type為error之change事件與srLog.error紀錄{ event, [keyId], msg: 原錯誤訊息 }(錯誤有字串代碼者另有code), 不發出該項之done
 //  I3. 本輪有失敗項時, 逐項處理結束後發出1筆type為warn之fail-items-stage-main事件{ numFail, items, msg: 'some items failed' }, 全部成功時不發
-//  I4. funBeforeEnd收到結果物件{ success: { add, modify, remove }, failed: [{ id, mode, event, msg }], msgCancel }, end事件之監聽函數收到同內容, 兩者為各自獨立之副本
+//  I4. funBeforeEnd收到結果物件{ success: { add, modify, remove }, failed: [{ id, mode, event, msg }], msgCancel, compare }, end事件之監聽函數收到同內容, 兩者為各自獨立之副本
+//  I4之1. compare為比對所得之筆數{ numRemove, numAdd, numModify, numSame }(與proc-compare事件同名同值), 不論其後有無差異或失敗; 該輪未完成比對者為null
 //  I5. success只列處理成功之項; 新增與變更之失敗項不記錄觸發任務, 完整任務紀錄為處理前所寫之註記值; 下輪(使用端僅依success更新既有數據)失敗項仍比對出差異而重試, 修好後成功
 //  I6. 結果與warn事件之msg為固定詞彙('funAdd failed'、'funModify failed'、'funRemove failed'、'failed to update task state'), 不含原錯誤訊息
 //  I7. 紀錄與輸出通道(srLog.info/warn/error、change監聽函數、console.log)同步拋錯不影響各項之結果與其餘項
@@ -260,6 +261,9 @@ describe('itemFail', function() {
         return { id, mode, event: evByMode[mode], msg: msg === null ? fixedByMode[mode] : msg }
     }
 
+    //compareAll, genNew與genCur比對所得之筆數
+    let compareAll = { numRemove: 3, numAdd: 3, numModify: 3, numSame: 2 }
+
     //expectResult, 依失敗項清單推得結果
     let expectResult = (failed = [], msgCancel = '') => {
         let isFail = (mode, id) => failed.some((v) => v.mode === mode && v.id === id)
@@ -267,7 +271,7 @@ describe('itemFail', function() {
         for (let mode of ['add', 'modify', 'remove']) {
             success[mode] = ids[mode].filter((id) => !isFail(mode, id))
         }
-        return { success, failed, msgCancel }
+        return { success, failed, msgCancel, compare: compareAll }
     }
 
     //itemErrors, change事件內之逐項錯誤
@@ -593,11 +597,34 @@ describe('itemFail', function() {
     })
 
     //I4, 主鍵取自呼叫使用端函數前
-    it('funAdd、funModify、funRemove改動所收資料之主鍵: 結果與紀錄仍為原主鍵值', async function() {
-        let r = await run({ tag: 'rekey', rekey: { add: 'a1', modify: 'm2', remove: 'r3' } })
-        assert.strict.deepEqual(r.endArg, expectResult([]))
-        assert.strict.deepEqual(r.msChange.filter((v) => v.msg === 'done' && v.id !== undefined).map((v) => v.id), [...ids.remove, ...ids.add, ...ids.modify])
-    })
+    for (let timeToleranceRemove of [0, 60 * 1000]) {
+        it(`funAdd、funModify、funRemove改動所收資料之主鍵(${timeToleranceRemove > 0 ? '啟用' : '未啟用'}刪除防抖, 已有紀錄): 結果、事件與紀錄檔仍為原主鍵值`, async function() {
+            let fds = null
+            let r = await run({
+                tag: `rekey${timeToleranceRemove}`,
+                timeToleranceRemove,
+                rekey: { add: 'a1', modify: 'm2', remove: 'r3' },
+                prepare: (v) => {
+                    fds = v
+                    for (let fd of [v.fdTaskCpActualSrc, v.fdTaskCpSrc]) {
+                        let otk = fsTaskCp(fd, fd).buildSrc()
+                        for (let { id } of genCur()) {
+                            otk.set(id, `seed-${id}`)
+                        }
+                    }
+                },
+            })
+            assert.strict.deepEqual(r.endArg, expectResult([]))
+            let msgDel = timeToleranceRemove > 0 ? 'add-tag' : 'done'
+            assert.strict.deepEqual(r.msChange.filter((v) => v.msg === msgDel && v.event === evRemove).map((v) => v.id), ids.remove)
+            assert.strict.deepEqual(r.msChange.filter((v) => v.msg === 'done' && [evAdd, evModify].includes(v.event)).map((v) => v.id), [...ids.add, ...ids.modify])
+            let keysOf = (fd) => Object.keys(fsTaskCp(fd, fd).buildSrc().readKp()).sort()
+            let keysKept = [...ids.add, ...ids.modify, 's1', 's2'].sort()
+            assert.strict.deepEqual(keysOf(fds.fdTaskCpActualSrc), keysKept)
+            assert.strict.deepEqual(keysOf(fds.fdTaskCpSrc), timeToleranceRemove > 0 ? [...keysKept, ...ids.remove].sort() : keysKept)
+            assert.strict.deepEqual(fs.readdirSync(fds.fdTagRemove).sort(), timeToleranceRemove > 0 ? ids.remove : [])
+        })
+    }
 
     //I4, 未提供funBeforeEnd時end事件仍帶結果
     it('未提供funBeforeEnd: end事件之監聽函數仍收到結果', async function() {
@@ -617,6 +644,7 @@ describe('itemFail', function() {
                 res.failed[0].msg = 'changed'
                 res.failed.push({ id: 'zzz' })
                 res.msgCancel = 'changed'
+                res.compare.numAdd = 99
             },
         })
         assert.strict.deepEqual(r.endArg, expectResult([recOf('add', 'a2')]))
@@ -681,20 +709,20 @@ describe('itemFail', function() {
         //第2輪: r2與m2修好, a2仍失敗, 只重做3個未完成項
         let r2 = await round({ add: { a2: 'reject' } })
         assert.strict.deepEqual(r2.calls, ['remove:r2', 'add:a2', 'modify:m2'])
-        assert.strict.deepEqual(r2.endArg, { success: { add: [], modify: ['m2'], remove: ['r2'] }, failed: [recOf('add', 'a2')], msgCancel: '' })
+        assert.strict.deepEqual(r2.endArg, { success: { add: [], modify: ['m2'], remove: ['r2'] }, failed: [recOf('add', 'a2')], msgCancel: '', compare: { numRemove: 1, numAdd: 1, numModify: 1, numSame: 6 } })
         assert.strict.deepEqual([r2.state.actual('a2'), r2.state.trigger('a2')], ['pending', false])
 
         //第3輪: a2修好
         let r3 = await round({})
         assert.strict.deepEqual(r3.calls, ['add:a2'])
-        assert.strict.deepEqual(r3.endArg, { success: { add: ['a2'], modify: [], remove: [] }, failed: [], msgCancel: '' })
+        assert.strict.deepEqual(r3.endArg, { success: { add: ['a2'], modify: [], remove: [] }, failed: [], msgCancel: '', compare: { numRemove: 0, numAdd: 1, numModify: 0, numSame: 7 } })
         assert.strict.deepEqual([r3.state.actual('a2'), r3.state.trigger('a2')], [true, true])
         assert.strict.deepEqual(r3.msChange.filter((v) => v.event === evSum), [])
 
         //第4輪: 無差異
         let r4 = await round({})
         assert.strict.deepEqual(r4.calls, [])
-        assert.strict.deepEqual(r4.endArg, { success: { add: [], modify: [], remove: [] }, failed: [], msgCancel: 'no difference' })
+        assert.strict.deepEqual(r4.endArg, { success: { add: [], modify: [], remove: [] }, failed: [], msgCancel: 'no difference', compare: { numRemove: 0, numAdd: 0, numModify: 0, numSame: 8 } })
     })
 
     //I7, 紀錄與輸出通道失效
@@ -784,12 +812,13 @@ describe('itemFail', function() {
             name: '無差異',
             opt: { cur: genNew() },
             msgCancel: 'no difference',
+            compare: { numRemove: 0, numAdd: 0, numModify: 0, numSame: 8 },
         },
     ]
     stageCases.forEach((c, k) => {
-        it(`${c.name}: 本輪不處理任何項, success與failed皆空, msgCancel為取消訊息`, async function() {
+        it(`${c.name}: 本輪不處理任何項, success與failed皆空, msgCancel為取消訊息, compare為${c.compare ? '比對所得之筆數' : 'null'}`, async function() {
             let r = await run({ tag: `stage${k}`, ...c.opt })
-            let rr = { success: { add: [], modify: [], remove: [] }, failed: [], msgCancel: c.msgCancel }
+            let rr = { success: { add: [], modify: [], remove: [] }, failed: [], msgCancel: c.msgCancel, compare: c.compare || null }
             assert.strict.deepEqual(r.calls, [])
             assert.strict.deepEqual(r.before, [rr])
             assert.strict.deepEqual(r.endArg, rr)

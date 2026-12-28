@@ -224,7 +224,7 @@ describe('errCode', function() {
             },
         })
         let failed = [{ id: 'k', mode: 'add', event: 'proc-add-callfun-add', msg: 'funAdd failed' }]
-        let res = { success: { add: [], modify: [], remove: [] }, failed, msgCancel: '' }
+        let res = { success: { add: [], modify: [], remove: [] }, failed, msgCancel: '', compare: { numRemove: 0, numAdd: 1, numModify: 0, numSame: 0 } }
         assert.strict.deepEqual(r.endArg, res)
         assert.strict.deepEqual(before, res)
         assert.strict.deepEqual(r.msLog.warn, [{ event: 'fail-items-stage-main', numFail: 1, items: failed, msg: 'some items failed' }])

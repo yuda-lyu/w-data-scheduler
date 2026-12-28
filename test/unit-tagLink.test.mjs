@@ -76,7 +76,7 @@ describe('tagLink', function() {
             let r = await round(fd, 'add', { funBeforeEnd: async () => fs.renameSync(fdTarget, fdMoved) })
             assert.strict.deepEqual(r.msLog.error, [{ event: 'proc-coreRetake', code: 'ENOENT', msg: 'failed to read tag folder' }])
             assert.strict.deepEqual(r.msChange.filter((v) => v.type === 'error'), [{ type: 'error', event: 'proc-coreRetake', code: 'ENOENT', msg: 'failed to read tag folder' }])
-            assert.strict.deepEqual(r.endArg, { success: { add: ['k'], modify: [], remove: [] }, failed: [], msgCancel: '' })
+            assert.strict.deepEqual(r.endArg, { success: { add: ['k'], modify: [], remove: [] }, failed: [], msgCancel: '', compare: { numRemove: 0, numAdd: 1, numModify: 0, numSame: 1 } })
         })
     })
 

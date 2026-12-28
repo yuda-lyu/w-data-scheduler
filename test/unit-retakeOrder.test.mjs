@@ -32,14 +32,14 @@ describe('retakeOrder', function() {
         return fd
     }
 
-    //seqOf, 除使用端取數據與比對以外之事件序列
+    //seqOf, 除使用端取數據與比對以外之事件序列, 帶欄位from者於主鍵後加'@<from>'
     let seqOf = (ms) => {
         return ms
             .filter((v) => !['start', 'proc-callfun-getNew', 'proc-callfun-getCurrent', 'proc-compare'].includes(v.event) || v.type === 'error')
-            .map((v) => `${v.event}${v.id ? `#${v.id}` : ''}:${v.msg}`)
+            .map((v) => `${v.event}${v.id ? `#${v.id}` : ''}${v.from ? `@${v.from}` : ''}:${v.msg}`)
     }
 
-    let msRelease = ['proc-retake-remove#k:release-tag', 'proc-retake-remove#k:done']
+    let msRelease = ['proc-retake-remove#k@debounce:release-tag', 'proc-retake-remove#k@debounce:done']
     let msNoDiff = ['cancel-stage-main:no difference', 'end:done']
 
     //runExpired, 起點為tag(已到期)與觸發任務皆有而完整任務無('101'), 執行一輪, 回傳事件序列與終點狀態; end發出時之狀態另記(O5)
@@ -96,7 +96,7 @@ describe('retakeOrder', function() {
         assert.strict.equal(r.b, true, 'end must be emitted')
         checkNoWait(log.filter((ms) => ms !== msGuard))
         assert.strict.deepEqual(r.s.msChange, [{ type: 'error', event: 'proc-coreDetect', msg: 'mock clock' }])
-        assert.strict.deepEqual(r.s.ends, [{ success: { add: [], modify: [], remove: [] }, failed: [], msgCancel: '' }])
+        assert.strict.deepEqual(r.s.ends, [{ success: { add: [], modify: [], remove: [] }, failed: [], msgCancel: '', compare: null }])
         assert.strict.deepEqual(called, [])
         assert.strict.equal(stateOf(fd), '101')
     })
@@ -263,7 +263,7 @@ describe('retakeOrder', function() {
             await withDate(() => t, async () => {
                 for (let [label, mode, seq] of [
                     ['011', 'del', ['proc-remove-callfun-remove#k:start...', 'proc-remove-callfun-remove#k:add-tag', 'end:done']],
-                    ['001', 'gone', ['proc-retake-remove#k:add-tag', ...msNoDiff]],
+                    ['001', 'gone', ['proc-retake-remove#k@debounce:add-tag', ...msNoDiff]],
                 ]) {
                     let fd = newCase(`tol${tol}-${label}`)
                     seed(fd, label)

@@ -923,7 +923,7 @@ describe('converge', function() {
     })
 
     //S7, 待刪中者皆有tag
-    it('待刪中(101)之項目數增加: 收斂步驟仍只列舉tag資料夾1次, 不逐一列舉', async function() {
+    it('待刪中(101)之項目數增加: 收斂步驟與補掃各只列舉tag資料夾1次, 不逐一列舉', async function() {
         for (let n of [1, 20]) {
             let fd = newCase()
             for (let i = 0; i < n; i++) {
@@ -943,7 +943,7 @@ describe('converge', function() {
             finally {
                 fs.readdirSync = ori
             }
-            assert.equal(lists.length, 1 + 1 + n, 'converge 1, retake 1, and 1 per tag checked by the retake')
+            assert.equal(lists.length, 1 + 1, 'converge 1 and retake 1, whatever the number of tags')
         }
     })
 

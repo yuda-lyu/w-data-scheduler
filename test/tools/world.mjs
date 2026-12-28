@@ -64,7 +64,7 @@ export let optOf = (world, save = () => {}) => {
 //roundAt, 於時刻t執行一輪
 export let roundAt = (t, fd, world, opt = {}, o = {}) => withDate(() => t, () => runRound(fd, { ...optOf(world), ...opt }, o))
 
-//eventsOf, 該主鍵之事件(逐項處理、收斂步驟與補掃), 格式為'<階段>:<msg>', 錯誤者階段後加'-error'
+//eventsOf, 該主鍵之事件(逐項處理、收斂步驟與補掃), 格式為'<階段>:<msg>', 錯誤者階段後加'-error'; 欄位from不合者(收斂步驟與補掃須為'debounce', 逐項處理不帶)末尾加'(from?)', 使各案之比對轉紅
 export let eventsOf = (r, id = 'k') => {
     let m = {
         'proc-add-callfun-add': 'add',
@@ -73,7 +73,10 @@ export let eventsOf = (r, id = 'k') => {
         'proc-retake-remove': 'retake',
         'proc-coreRetake': 'retake',
     }
-    return r.msChange.filter((v) => String(v.id) === String(id) && m[v.event]).map((v) => `${m[v.event]}${v.type === 'error' ? '-error' : ''}:${v.msg}`)
+    return r.msChange.filter((v) => String(v.id) === String(id) && m[v.event]).map((v) => {
+        let okFrom = m[v.event] === 'retake' ? v.from === 'debounce' : !('from' in v)
+        return `${m[v.event]}${v.type === 'error' ? '-error' : ''}:${v.msg}${okFrom ? '' : '(from?)'}`
+    })
 }
 
 //snapOf, 該主鍵之狀態與兩紀錄之內容

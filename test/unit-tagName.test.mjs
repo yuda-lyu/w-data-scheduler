@@ -13,7 +13,7 @@ import { pending } from './tools/tagCell.mjs'
 //  N4. 未啟用刪除防抖時不檢查主鍵值; 變更(modify)不使用tag, 不檢查
 //  N5. 組得之路徑須嚴格位於fdTagRemove內(wsemi isPathInside)
 //  N6. 補掃遇不合之tag檔名記錄error事件(同固定詞彙)並保留, 其餘tag照常處理
-//  N7. tag操作使用之主鍵值即受檢查之值(讀取之值改變亦不得寫刪tag資料夾外之檔)
+//  N7. tag與紀錄之操作一律用呼叫使用端函數前取得之主鍵值(即受檢查之值); 函數改動所收數據之主鍵者, 該項仍以原主鍵值處理, 不影響其他主鍵, 亦不寫刪tag資料夾外之檔
 //平台以注入驗: 暫換process.platform(wsemi isFileName於每次呼叫時讀取)
 describe('tagName', function() {
 
@@ -291,81 +291,90 @@ describe('tagName', function() {
         assertOutside(fd)
     })
 
-    //N7, 主鍵值於逐項處理中改變: 第n次讀取(含)起回傳指向tag資料夾外之值, 任一讀取點皆不得寫刪資料夾外之檔
-    let defineKey = (v, n, state) => {
-        let k = 0
+    //N7, 主鍵值於逐項處理中改變: 呼叫使用端函數後讀取主鍵即得指向tag資料夾外之值, 並計其次數
+    let defineKey = (v, state) => {
         Object.defineProperty(v, 'id', {
             enumerable: true,
             configurable: true,
             get: () => {
-                k++
-                if (k >= n) {
-                    state.used = true
-                    return '../x'
-                }
-                return 'k'
+                state.num++
+                return '../x'
             },
         })
     }
 
-    it('主鍵值於funRemove、funAdd內改為不合者: 該項失敗(仍以原主鍵值列出), 任務狀態不更新(新增者之完整任務為呼叫funAdd前之註記值)', async function() {
+    it('主鍵值於funRemove、funAdd內改為不合者: 該項以原主鍵值處理而成功, 不以改後之值讀寫紀錄與tag', async function() {
         let fd = newCase('rekeyBefore')
         seed(fd, ['k'])
         let change = async (v) => {
             v.id = '../x'
         }
         let r = await runDel(fd, ['k'], { funRemove: change })
-        assert.strict.deepEqual(r.endArg.failed, failedOf('remove', evRemove, ['k']))
-        assert.strict.deepEqual([recOf(fd, 'k'), recOf(fd, '../x')], [['seed', 'seed'], ['', '']])
+        assert.strict.deepEqual([r.endArg.success.remove, r.endArg.failed], [['k'], []])
+        assert.strict.deepEqual([recOf(fd, 'k'), recOf(fd, '../x')], [['', 'seed'], ['', '']])
+        assert.strict.deepEqual(lsTag(fd), ['k'])
         let r2 = await runAdd(fd, ['n'], { funAdd: change })
-        assert.strict.deepEqual(r2.endArg.failed, failedOf('add', evAdd, ['n']))
-        assert.strict.deepEqual([recOf(fd, 'n'), recOf(fd, '../x')], [[pending, ''], ['', '']])
+        assert.strict.deepEqual([r2.endArg.success.add, r2.endArg.failed], [['n'], []])
+        let [hashActual, hashTrigger] = recOf(fd, 'n')
+        assert.ok(hashActual !== '' && hashActual !== pending && hashActual === hashTrigger)
+        assert.strict.deepEqual(recOf(fd, '../x'), ['', ''])
         assertOutside(fd)
     })
 
-    it('刪除階段: 主鍵值自第n次讀取起改指資料夾外, 資料夾外之檔皆不被覆寫', async function() {
-        let numOk = 0
-        for (let n = 1; n <= 8; n++) {
-            let fd = newCase(`rekeyDel${n}`)
-            let state = { used: false }
-            let r = await runDel(fd, ['k'], {
-                funRemove: async (v) => {
-                    defineKey(v, n, state)
-                },
+    it('主鍵值於funRemove、funAdd、funModify內改為另一筆既有項目之主鍵: 另一筆之紀錄與tag不變', async function() {
+        for (let tolerance2 of [0, tolerance]) {
+            let fd = newCase(`rekeyOther${tolerance2}`)
+            seed(fd, ['k', 'm', 'other'])
+            let change = async (v) => {
+                v.id = 'other'
+            }
+            let r = await runRound(fd, {
+                timeToleranceRemove: tolerance2,
+                funGetNew: async () => [item('other'), item('n'), item('m', 'v2')],
+                funGetCurrent: async () => [item('other'), item('k'), item('m')],
+                funAdd: change,
+                funModify: change,
+                funRemove: change,
             })
-            assertOutside(fd)
-            assert.ok(r.endArg.failed.every((v) => v.msg === msgState))
-            if (!state.used) {
-                numOk++
-                assert.strict.deepEqual(r.endArg.success.remove, ['k'])
-                assert.strict.deepEqual(lsTag(fd), ['k'])
+            assert.strict.deepEqual(r.endArg.success, { add: ['n'], modify: ['m'], remove: ['k'] })
+            assert.strict.deepEqual(r.endArg.failed, [])
+            assert.strict.deepEqual(recOf(fd, 'other'), ['seed', 'seed'])
+            assert.strict.deepEqual(recOf(fd, 'k'), ['', tolerance2 > 0 ? 'seed' : ''])
+            assert.strict.deepEqual(lsTag(fd), tolerance2 > 0 ? ['k'] : [])
+            for (let id of ['n', 'm']) {
+                let [hashActual, hashTrigger] = recOf(fd, id)
+                assert.ok(hashActual !== '' && hashActual !== 'seed' && hashActual === hashTrigger, id)
             }
         }
-        assert.ok(numOk > 0, 'some n is beyond all reads')
     })
 
-    it('新增階段: 主鍵值自第n次讀取起改指資料夾外, 資料夾外之檔皆不被刪除', async function() {
-        let numOk = 0
-        for (let n = 1; n <= 10; n++) {
-            let fd = newCase(`rekeyAdd${n}`)
-            let { fdTagRemove } = dirsOf(fd)
-            w.fsCreateFolder(fdTagRemove)
-            fs.writeFileSync(`${fdTagRemove}/k`, JSON.stringify({ time: '2999-01-01T00:00:00Z', hash: '' }), 'utf8')
-            let state = { used: false }
-            let r = await runAdd(fd, ['k'], {
-                funAdd: async (v) => {
-                    defineKey(v, n, state)
-                },
-            })
-            assertOutside(fd)
-            assert.ok(r.endArg.failed.every((v) => v.msg === msgState))
-            if (!state.used) {
-                numOk++
-                assert.strict.deepEqual(r.endArg.success.add, ['k'])
-                assert.strict.deepEqual(lsTag(fd), [])
-            }
-        }
-        assert.ok(numOk > 0, 'some n is beyond all reads')
+    it('刪除階段: 呼叫funRemove後不再讀取所收數據之主鍵, 該項以原主鍵值完成', async function() {
+        let fd = newCase('rekeyDel')
+        let state = { num: 0 }
+        let r = await runDel(fd, ['k'], {
+            funRemove: async (v) => {
+                defineKey(v, state)
+            },
+        })
+        assertOutside(fd)
+        assert.strict.equal(state.num, 0)
+        assert.strict.deepEqual([r.endArg.success.remove, r.endArg.failed, lsTag(fd)], [['k'], [], ['k']])
+    })
+
+    it('新增階段: 呼叫funAdd後只於計算內容雜湊時讀取所收數據, 該項以原主鍵值完成而其tag刪除', async function() {
+        let fd = newCase('rekeyAdd')
+        let { fdTagRemove } = dirsOf(fd)
+        w.fsCreateFolder(fdTagRemove)
+        fs.writeFileSync(`${fdTagRemove}/k`, JSON.stringify({ time: '2999-01-01T00:00:00Z', hash: '' }), 'utf8')
+        let state = { num: 0 }
+        let r = await runAdd(fd, ['k'], {
+            funAdd: async (v) => {
+                defineKey(v, state)
+            },
+        })
+        assertOutside(fd)
+        assert.strict.equal(state.num, 1)
+        assert.strict.deepEqual([r.endArg.success.add, r.endArg.failed, lsTag(fd)], [['k'], [], []])
     })
 
     //withFakeNames, tag資料夾之列舉結果追加名稱

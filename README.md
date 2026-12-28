@@ -19,7 +19,7 @@ A scheduler for data.
 - 不適用:來源全部清空時要逐項刪除者(`funGetNew` 回傳空陣列時整輪取消)
 - 不適用:資料之單向同步請用 w-data-syncer;分階段抓取與去重請用 w-data-pipeline;任務狀態紀錄與告警請用 w-sysstate
 - 不適用:同一組任務紀錄資料夾同時執行多輪(同一行程內後到之輪取消;不同行程須由外部排程避免)
-- 不適用:多個數據來源共用同一組任務紀錄資料夾(兩份清單皆無之主鍵,其紀錄會被移除),請各給一組
+- 不適用:多個數據來源共用同一組任務紀錄資料夾(兩份清單皆無之主鍵,其紀錄會被移除)或共用同一個 `fdTagRemove`(同主鍵之項目會互相等候),三個資料夾請每個來源各給一組
 - 使用端函數(funGetNew、funGetCurrent、funAdd、funModify、funRemove、funAfterStart、funBeforeEnd)須自帶時限:永不完成者該輪不會結束,同一行程內使用同一組資料夾之後續各輪皆取消
 
 ## API 一覽
@@ -63,6 +63,10 @@ let funGetNew = async() => {
             'id': '114115',
             'hash': 'abc',
         },
+        {
+            'id': '114116',
+            'hash': 'def',
+        },
     ]
     return items
 }
@@ -73,10 +77,6 @@ let funGetCurrent = async() => {
         {
             'id': '114115',
             'hash': 'abc',
-        },
-        {
-            'id': '114116',
-            'hash': 'def',
         },
     ]
     return items
@@ -165,6 +165,46 @@ ev.on('end', (r) => {
 
 ## Breaking changes
 
+### Each source needs its own `fdTagRemove`, and a delete tag records which source wrote it
+Applies to the release after 1.0.107. Only with `timeToleranceRemove > 0`.
+
+- **Before**: when several sources used the same `fdTagRemove`, one source could delete the tag of another source that has the same key. The trigger record of the removed item was then released late or never, so the readers of `fdTaskCpSrc` did not receive the removal. The documentation did not say that the folder must not be shared.
+- **Now**: use one `fdTagRemove` for each source, like the two folders of the task records. A tag file has one more field: `{"time":"…","hash":"","idSrc":"…"}`. `idSrc` is a hash of where `fdTaskCpActualSrc` lies relative to `fdTagRemove`; it does not contain the path, and it stays the same when the whole project is moved.
+  - When the folder is shared by mistake, a tag of another source is not deleted, rewritten or released; its own source releases it.
+  - A round that finds such a tag emits one `warn` event `{ event: 'foreign-tag', msg: 'fdTagRemove has tag files of another source, use one folder for each source' }` (also given to `srLog.warn`). It does not list the keys.
+  - A removed item whose key already has a tag of another source fails with `failed to update task state` before `funRemove` is called (the `error` event has `msg: 'tag file of this key belongs to another source'`). It is tried again in every round and succeeds once that tag is gone.
+  - A tag without `idSrc` (written by an earlier version) is handled as a tag of the source that reads it, as before.
+- **Migration**: give each source its own `fdTagRemove`. If you change where one of the two folders lies relative to the other, or stop using a source that shared the folder, the tags written before count as tags of another source: delete these files by hand. A removal that was pending then starts to wait again in the next round. If your code reads tag files, allow the extra field.
+
+### The key value no longer replaces the fixed fields of an event
+Applies to the release after 1.0.107. Only when `opt.keyId` is `'type'`, `'event'`, `'msg'` or `'from'`.
+
+- **Before**: the events of an item have the key value in a field with the name of `opt.keyId`. With one of these four names, the key value replaced the type or the name of the event, or was itself replaced by the message.
+- **Now**: with one of these four names, the key value is in the field `id` (as in the entries of `failed`), and the fixed fields keep their meaning, both in `change` events and in the records given to `srLog`. With any other name, the field is unchanged. `'code'` is unchanged too: the field `code` has the key value, and the error code is left out of the events of an item.
+  - Fixed fields of the events: `type` (`'info'`, `'warn'` or `'error'`; only in `change` events), `event` and `msg`; depending on the event also `from`, `code`, `num`, `numRemove`, `numAdd`, `numModify`, `numSame`, `numFail`, `items`, `timeRunStart`, `timeRunEnd` and `timeRunSpent`.
+- **Migration**: with one of these four names, read the key value from `id`.
+
+### Changing the key of the data that `funAdd` or `funRemove` receives no longer changes which item is processed
+Applies to the release after 1.0.107.
+
+- **Before**: when `funRemove` changed the key of the data that it received, the task records and the tag of the changed key were removed or written, not those of the removed item. With `timeToleranceRemove > 0`, the item failed when `funAdd` or `funRemove` changed the key to a value that can not be a tag file name.
+- **Now**: the key is read before your function is called, and the events, the result, the task records and the tag all use this value. `funAdd`, `funModify` and `funRemove` still receive the object that `funGetNew` or `funGetCurrent` returned, not a copy; other changes that `funAdd` or `funModify` make to it are still part of the task record of the item.
+- **Migration**: nothing to change. If an earlier version removed the records of a wrong item, they are written again when that item changes or is missing and appears again.
+
+### A returned value that has a `then` function is awaited
+Applies to the release after 1.0.107.
+
+- **Before**: only a native promise (and a function that has `then` but not `subscribe`) returned by `funGetNew`, `funGetCurrent`, `funAdd`, `funModify`, `funRemove`, `funAfterStart` or `funBeforeEnd` was awaited. Another object with a `then` function, such as a query object of a database package, was not run: the item was reported as successful although nothing was done, and its failure was lost.
+- **Now**: every returned object or function that has a `then` function is awaited, as `await` does. When it rejects, it is handled as if your function had thrown. Any other value (also a function without `then`) is used at once, as before.
+- **Migration**: do not return a query object that must not be run, or data that has a `then` function of its own.
+
+### The result has the numbers of the comparison
+Applies to the release after 1.0.107.
+
+- **Before**: the result given to `funBeforeEnd` and `end` had `success`, `failed` and `msgCancel`. The numbers of the comparison were only in the `proc-compare` event.
+- **Now**: the result also has `compare`: `{ numRemove, numAdd, numModify, numSame }`, the same names and values as in that event. It is `null` when the round did not finish the comparison (for example a list could not be read, or the round was canceled before).
+- **Migration**: allow the extra field if you compare the whole result.
+
 ### On Windows, more key values can not be used as delete tag file names
 Applies to the release after 1.0.105. Only with `timeToleranceRemove > 0` on Windows. Requires `wsemi` 1.9.128 or later.
 
@@ -176,7 +216,7 @@ Applies to the release after 1.0.105. Only with `timeToleranceRemove > 0` on Win
 Applies to the release after 1.0.105. Only with `timeToleranceRemove > 0`. Requires `wsemi` 1.9.128 or later.
 
 - **Before**: `invalid fdTagRemove: can not be created or used as a folder` had no `code` when `fdTagRemove` is a file or a link without a target. When the system could not read the state of an existing `fdTagRemove`, the same message was used, also without `code`.
-- **Now**: a file or a link without a target is rejected with the same message and `code` `ENOTDIR`. When the system can not read the state of an existing `fdTagRemove`, the promise rejects with `invalid working folders: they must be paths whose real location can be read`, as it already did for a folder that the call created.
+- **Now**: a file or a link without a target is rejected with the same message and `code` `ENOTDIR`. When the system can not read the state of an existing `fdTagRemove`, the message is also the same, and the system error code is in `code`. When the state can be read but the real location of the folder can not, the promise rejects with `invalid working folders: they must be paths whose real location can be read` (without `code`), as it already did for a folder that the call created.
 - **Migration**: nothing to change, unless you read the message or `code` of that rejection.
 
 ### A tag file whose state can not be read is no longer taken as missing
@@ -305,7 +345,7 @@ The options are read with `getOptReader` of `wsemi`. Not giving an option (`unde
 - **Now**: the promise returned by `WDataScheduler` rejects before any folder is created and before anything is detected, with a fixed message that does not contain the given value:
   - `invalid opt.timeToleranceRemove: must be a non-negative integer` (a number, or a string such as `'60000'` or `'6e4'`; `0` and `'0'` keep the debounce off);
   - `invalid opt.keyId: must be a non-empty string`;
-  - `invalid opt.fdTagRemove`, `invalid opt.fdTaskCpActualSrc` or `invalid opt.fdTaskCpSrc` followed by `: must be a non-empty string` (or `: must not contain a NUL character`);
+  - `invalid opt.fdTagRemove`, `invalid opt.fdTaskCpActualSrc` or `invalid opt.fdTaskCpSrc` followed by `: must be a non-empty string` (not a string, or empty), `: must be a non-blank string` (only blanks), `: must not contain a blank path segment` (a folder name in the path has only blanks, such as `a/ /b`) or `: must not contain a NUL character`;
   - `invalid opt.funAdd: must be a function` (the same for `funModify`, `funRemove`, `funAfterStart` and `funBeforeEnd`).
 - **Message change**: a missing or non-function `funGetNew` / `funGetCurrent` now rejects with `invalid opt.funGetNew: must be a function` / `invalid opt.funGetCurrent: must be a function` (it was `invalid funGetNew` / `invalid funGetCurrent`), and a record folder path containing a NUL character rejects with `invalid opt.<name>: must not contain a NUL character` (it was `invalid <name>: can not be created or used as a folder`). The other options (event names, `useShowLog`, `srLog`) keep falling back to their defaults.
 - **Migration**: pass `undefined` (or leave the option out) instead of a placeholder that is not a valid value, and pass the function itself to the callbacks. `opt.keyId` defaults to `'id'`, as the documentation of the option now states.
@@ -408,6 +448,7 @@ Applies to the release after 1.0.76.
         { id: '114116', mode: 'add', event: 'proc-add-callfun-add', msg: 'funAdd failed' },
     ],
     msgCancel: '', //why no item was processed in this round (e.g. 'no data', 'no difference'), otherwise ''
+    compare: { numRemove: 0, numAdd: 0, numModify: 0, numSame: 0 }, //numbers of the comparison, or null when it was not finished (after 1.0.107)
 }
 ```
 
