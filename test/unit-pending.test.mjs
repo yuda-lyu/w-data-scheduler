@@ -14,7 +14,7 @@ import { tol, tBase as t0, eventsOf, hashOf, mkWorld, roundAt, seedAt, snapOf } 
 //  P4. funAdd拋錯(既有數據未改動、已改動)後之各輪: 仍只在最新數據者照新增階段重試, 已在既有數據者補齊兩紀錄而不重複呼叫, 其後來源移除者視同完整任務仍在而移除紀錄
 //  P5. 註記之寫入與改寫不另發事件: funModify每輪皆失敗者, 各輪之事件只有start...與error
 //  P6. 使用端函數改動所收數據之主鍵者, 紀錄仍歸於原主鍵, 不留註記值
-//  P7. 啟用刪除防抖而主鍵不可作為tag檔名者, 新增階段不寫註記值
+//  P7. 啟用刪除防抖而主鍵不可作為tag檔名者, 新增階段同樣先寫註記值, 成功後改寫; funAdd失敗者留註記值
 //  P8. 啟用前之既有數據(兩份數據皆有而無任何紀錄與tag)其內容變更而funModify未成功者(既有數據未改動、改了一半): 各輪觸發任務皆無該筆, 觸發端不收到舊內容之新增; 成功後只收到1次最新內容之新增. funModify拋錯而既有數據實際已改動者, 次輪補寫即最新內容. 變更未成功而來源改回既有數據之內容者, 補寫1次該內容(限制)
 //以上啟用與未啟用刪除防抖皆同; 各寫檔點失敗或中止之收斂見unit-converge, 多個故障輪之組合見unit-stateSearch
 describe('pending', function() {
@@ -314,24 +314,32 @@ describe('pending', function() {
     })
 
     //P7
-    it('啟用刪除防抖而主鍵不可作為tag檔名: 新增階段照常呼叫funAdd後判為失敗, 不留註記值亦無觸發任務', async function() {
+    it('啟用刪除防抖而主鍵不可作為tag檔名: 新增階段先寫註記值, 成功後兩紀錄為該筆之hash; funAdd失敗者留註記值而無觸發任務', async function() {
+        let recs = (fd, id) => [recordsOf(fd).actual.get(id), recordsOf(fd).trigger.get(id)]
         let fd = newCase()
         let world = mkWorld(true, false, 'a/b')
-        let r = await roundAt(t0, fd, world)
-        assert.deepEqual(world.calls, ['add a/b'])
-        assert.deepEqual(r.endArg.failed.map((v) => [v.id, v.msg]), [['a/b', msgState]])
-        assert.deepEqual([recordsOf(fd).actual.get('a/b'), recordsOf(fd).trigger.get('a/b')], ['', ''])
+        let during = null
+        let r = await roundAt(t0, fd, world, {
+            funAdd: async () => {
+                during = recs(fd, 'a/b')
+            },
+        })
+        let hash = hashOf(itemOf('a/b'))
+        assert.deepEqual([during, recs(fd, 'a/b')], [[pending, ''], [hash, hash]])
+        assert.deepEqual([r.endArg.success.add, r.endArg.failed], [['a/b'], []])
 
-        //funAdd把所收數據之主鍵改為合法者, 仍依原主鍵判定
         fd = newCase()
-        world = mkWorld(true, false, 'a/b')
-        r = await roundAt(t0, fd, world, {
+        r = await roundAt(t0, fd, mkWorld(true, false, 'a/b'), { funAdd: async () => boom() })
+        assert.deepEqual([recs(fd, 'a/b'), r.endArg.failed.map((v) => v.msg)], [[pending, ''], ['funAdd failed']])
+
+        //funAdd改動所收數據之主鍵, 仍歸於原主鍵
+        fd = newCase()
+        r = await roundAt(t0, fd, mkWorld(true, false, 'a/b'), {
             funAdd: async (v) => {
                 v.id = 'ab'
             },
         })
-        assert.deepEqual(r.endArg.failed.map((v) => [v.id, v.msg]), [['a/b', msgState]])
-        assert.deepEqual(['a/b', 'ab'].flatMap((id) => [recordsOf(fd).actual.get(id), recordsOf(fd).trigger.get(id)]), ['', '', '', ''])
+        assert.deepEqual([r.endArg.success.add, recs(fd, 'a/b').every((v) => v !== '' && v !== pending), recs(fd, 'ab')], [['a/b'], true, ['', '']])
     })
 
 })

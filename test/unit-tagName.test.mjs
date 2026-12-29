@@ -7,9 +7,9 @@ import { pending } from './tools/tagCell.mjs'
 
 
 //規格對應(R-09, 刪除tag之檔名檢查; 啟用刪除防抖timeToleranceRemove>0時主鍵值用作tag檔名):
-//  N1. 主鍵值不可作為單一檔名(wsemi isFileName傳win32Strict, 依執行平台: 各平台拒'/'、反斜線、'.'、'..'、NUL; Windows另拒冒號、< > " | ? *與控制字元, 以及尾端為點或空白者與保留裝置名〔含加副檔名者如'nul.txt'〕)者該項列failed(固定訊息'failed to update task state'), error事件msg為固定詞彙'invalid key value for tag file'(不帶主鍵值)
-//  N2. 不合之項不寫不刪任何tag檔(含跳出tag資料夾之路徑與NTFS資料流之寫法), 亦不更新任務狀態
-//  N3. 單項不合不取消本輪, 其餘項(含合法項)照常處理; funAdd、funRemove仍照常呼叫
+//  N1. 主鍵值不可作為單一檔名(wsemi isFileName傳win32Strict, 依執行平台: 各平台拒'/'、反斜線、'.'、'..'、NUL; Windows另拒冒號、< > " | ? *與控制字元, 以及尾端為點或空白者與保留裝置名〔含加副檔名者如'nul.txt'〕)者不等待: 新增與刪除照常成功, 刪除時兩紀錄當輪即移除並發warn事件(不帶主鍵值於訊息), 各狀態之處置見unit-noWait
+//  N2. 不合之項不寫不刪任何tag檔(含跳出tag資料夾之路徑與NTFS資料流之寫法)
+//  N3. 不合之項與合法項同輪處理, 互不影響; 合法項照常等待
 //  N4. 未啟用刪除防抖時不檢查主鍵值; 變更(modify)不使用tag, 不檢查
 //  N5. 組得之路徑須嚴格位於fdTagRemove內(wsemi isPathInside)
 //  N6. 補掃遇不合之tag檔名記錄error事件(同固定詞彙)並保留, 其餘tag照常處理
@@ -25,10 +25,9 @@ describe('tagName', function() {
     //tolerance, 刪除任務之防抖時長(ms), 取足夠長使補掃不會誤釋放本輪新增之tag
     let tolerance = 60 * 1000
 
-    let msgState = 'failed to update task state'
+    let msgNoWait = 'key value can not be used as a tag file name, removed without waiting'
     let msgName = 'invalid key value for tag file'
     let evRemove = 'proc-remove-callfun-remove'
-    let evAdd = 'proc-add-callfun-add'
     let evRetake = 'proc-coreRetake'
 
     //badBasic, 各平台皆不合
@@ -138,9 +137,9 @@ describe('tagName', function() {
         return { ...r, calls }
     }
 
-    //failedOf, 結果之失敗項
-    let failedOf = (mode, event, keys) => {
-        return keys.map((id) => ({ id, mode, event, msg: msgState }))
+    //warned, 未等待即移除之warn事件之主鍵
+    let warned = (r) => {
+        return r.msLog.warn.filter((v) => v.event === evRemove && v.msg === msgNoWait).map((v) => v.id)
     }
 
     //mix, 合法與不合法交錯
@@ -167,14 +166,15 @@ describe('tagName', function() {
         let bad = keys.filter((k) => bads.includes(k))
         let ok = keys.filter((k) => !bads.includes(k))
         assert.strict.deepEqual(r.calls, keys, 'funRemove is called for every item')
-        assert.strict.deepEqual(r.endArg.failed, failedOf('remove', evRemove, bad))
-        assert.strict.deepEqual(r.endArg.success.remove, ok)
-        assert.strict.deepEqual(itemErrors(r, evRemove), bad.map((k) => [k, msgName]))
+        assert.strict.deepEqual(r.endArg.failed, [])
+        assert.strict.deepEqual(r.endArg.success.remove, keys)
+        assert.strict.deepEqual(itemErrors(r, evRemove), [])
+        assert.strict.deepEqual(warned(r), bad)
         assertNoCancel(r)
-        //N2, 僅合法項寫tag, 不合者任務狀態原樣
+        //N2, 僅合法項寫tag, 不合者兩紀錄當輪即移除
         assert.strict.deepEqual(lsTag(fd), ok.map((k) => String(k)).sort())
         for (let k of bad) {
-            assert.strict.deepEqual(recOf(fd, k), ['seed', 'seed'], `record of rejected item is unchanged`)
+            assert.strict.deepEqual(recOf(fd, k), ['', ''], `records of the item without waiting are removed`)
         }
         for (let k of ok) {
             assert.strict.deepEqual(recOf(fd, k), ['', 'seed'], `record of accepted item`)
@@ -187,19 +187,15 @@ describe('tagName', function() {
         let fd = newCase(tag)
         let keys = mix(bads)
         let r = await runAdd(fd, keys)
-        let bad = keys.filter((k) => bads.includes(k))
-        let ok = keys.filter((k) => !bads.includes(k))
         assert.strict.deepEqual(r.calls, keys, 'funAdd is called for every item')
-        assert.strict.deepEqual(r.endArg.failed, failedOf('add', evAdd, bad))
-        assert.strict.deepEqual(r.endArg.success.add, ok)
-        assert.strict.deepEqual(itemErrors(r, evAdd), bad.map((k) => [k, msgName]))
+        assert.strict.deepEqual(r.endArg.failed, [])
+        assert.strict.deepEqual(r.endArg.success.add, keys)
+        assert.strict.deepEqual([r.msLog.warn, r.msLog.error], [[], []])
         assertNoCancel(r)
         assert.strict.deepEqual(lsTag(fd), [])
-        for (let k of bad) {
-            assert.strict.deepEqual(recOf(fd, k), ['', ''], `rejected item is not recorded`)
-        }
-        for (let k of ok) {
-            assert.ok(recOf(fd, k).every((v) => v !== ''), `accepted item is recorded`)
+        for (let k of keys) {
+            let [hashActual, hashTrigger] = recOf(fd, k)
+            assert.ok(hashActual !== '' && hashActual !== pending && hashActual === hashTrigger, `item is recorded`)
         }
         assertOutside(fd)
     }
@@ -208,11 +204,11 @@ describe('tagName', function() {
         w.fsDeleteFolder(fdBase)
     })
 
-    it('注入win32: 刪除階段, 各平台與Windows規則之不合項失敗, 合法項照常, 不取消本輪', async function() {
+    it('注入win32: 刪除階段, 各平台與Windows規則之不合項不等待即移除, 合法項照常寫tag, 不取消本輪', async function() {
         await withPlatform('win32', () => tableDel('winDel', [...badBasic, ...badWin, ...badWinName]))
     })
 
-    it('注入win32: 新增階段, 各平台與Windows規則之不合項失敗, 合法項照常, 不取消本輪', async function() {
+    it('注入win32: 新增階段, 各平台與Windows規則之不合項與合法項皆成功而寫入紀錄, 不取消本輪', async function() {
         await withPlatform('win32', () => tableAdd('winAdd', [...badBasic, ...badWin, ...badWinName]))
     })
 
@@ -224,17 +220,15 @@ describe('tagName', function() {
         await tableAdd('hostAdd', [...badBasic, ...badWin, ...badWinName])
     })
 
-    it('注入linux: 各平台規則之不合項仍失敗, 僅Windows不合之字元不被名稱檢查擋下', async function() {
+    it('注入linux: 各平台規則之不合項不等待, 僅Windows不合之字元不被名稱檢查擋下而照常寫tag', async function() {
         await withPlatform('linux', async () => {
             let fd = newCase('linuxDel')
             let keys = [...badBasic, ...badWin, 'ok']
             let r = await runDel(fd, keys)
-            let errs = itemErrors(r, evRemove)
-            let rejected = errs.filter((v) => v[1] === msgName).map((v) => v[0])
-            assert.strict.deepEqual(rejected, badBasic)
-            assert.ok(r.endArg.success.remove.includes('ok'))
+            assert.strict.deepEqual(warned(r), badBasic)
+            assert.ok([...badBasic, 'ok'].every((k) => r.endArg.success.remove.includes(k)))
             //僅Windows不合者: 通過名稱檢查, 其後之結果由檔案系統決定(Windows主機寫檔失敗者為系統錯誤訊息)
-            assert.ok(errs.filter((v) => badWin.includes(v[0])).every((v) => v[1] !== msgName))
+            assert.ok(itemErrors(r, evRemove).every((v) => badWin.includes(v[0]) && v[1] !== msgName))
             if (hostIsWin) {
                 //Windows主機上其餘寫檔失敗; ':'原以就地寫檔寫成資料流而成功, tag改為原子寫入(暫存檔再取代)後資料流不能作為取代目標, 亦失敗(失敗項不更新任務狀態)
                 assert.strict.deepEqual(r.endArg.success.remove.filter((k) => badWin.includes(k)), [])
@@ -257,9 +251,9 @@ describe('tagName', function() {
         fs.writeFileSync(`${fdTagRemove}/base:s`, 'stream', 'utf8')
         await withPlatform('win32', async () => {
             let r = await runAdd(fd, ['base:s'])
-            assert.strict.deepEqual(r.endArg.failed, failedOf('add', evAdd, ['base:s']))
+            assert.strict.deepEqual([r.endArg.success.add, r.endArg.failed], [['base:s'], []])
             let r2 = await runDel(fd, ['base:s'])
-            assert.strict.deepEqual(r2.endArg.failed, failedOf('remove', evRemove, ['base:s']))
+            assert.strict.deepEqual([r2.endArg.success.remove, r2.endArg.failed, warned(r2)], [['base:s'], [], ['base:s']])
         })
         assert.strict.equal(fs.readFileSync(`${fdTagRemove}/base`, 'utf8'), base)
         assert.strict.equal(fs.readFileSync(`${fdTagRemove}/base:s`, 'utf8'), 'stream')
@@ -425,7 +419,7 @@ describe('tagName', function() {
         assert.strict.deepEqual(r.msChange.filter((v) => v.event === 'proc-retake-remove').map((v) => v.msg), ['release-tag', 'done'])
     })
 
-    it('tag資料夾為磁碟機相對路徑(組得之路徑落在資料夾外): 該項失敗(isPathInside)', async function() {
+    it('tag資料夾為磁碟機相對路徑(組得之路徑落在資料夾外): 視同不可作為tag檔名而不等待(isPathInside), 不建立任何檔', async function() {
         if (process.platform !== 'win32') {
             this.skip()
         }
@@ -443,11 +437,10 @@ describe('tagName', function() {
         try {
             let opt = { fdTagRemove: drive, fdTaskCpActualSrc: dirs.fdTaskCpActualSrc, fdTaskCpSrc: dirs.fdTaskCpSrc }
             let r = await runDel(fd, ['Windows'], opt)
-            assert.strict.deepEqual(r.endArg.failed, failedOf('remove', evRemove, ['Windows']))
-            assert.strict.deepEqual(itemErrors(r, evRemove), [['Windows', msgName]])
+            assert.strict.deepEqual([r.endArg.success.remove, r.endArg.failed, warned(r)], [['Windows'], [], ['Windows']])
             let r2 = await runAdd(fd, ['Windows'], opt)
-            assert.strict.deepEqual(r2.endArg.failed, failedOf('add', evAdd, ['Windows']))
-            assert.strict.deepEqual(itemErrors(r2, evAdd), [['Windows', msgName]])
+            assert.strict.deepEqual([r2.endArg.success.add, r2.endArg.failed], [['Windows'], []])
+            assert.strict.deepEqual(lsTag(fd), [])
         }
         finally {
             process.chdir(cwdOri)

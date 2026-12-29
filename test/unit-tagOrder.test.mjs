@@ -9,7 +9,7 @@ import { keyCell as id, labels, seed, stateOf, ageTag, round, settle, failOn, is
 //規格對應(R-04 4, R-11; 使用端#刪除防抖之任務狀態):
 //  G1. 刪除階段(既有數據有、最新數據無)啟用防抖時, 先寫[刪除tag]、後移除完整任務: 寫tag失敗時完整任務未動; 移除完整任務失敗時刪除本次新建之tag(原已存在之tag不刪), 該項記為失敗(failed to update task state), 其後各項照常; 自己之tag已存在而完整任務仍在者(前次殘留)先以現在時間重寫, 細節見unit-leftTag
 //  G2. 任務狀態表: 〔tag有/無〕×〔完整任務有/無〕×〔觸發任務有/無〕(以'TAS'三碼表示)八種起點 × 情境(刪除階段成功/寫tag失敗/移除失敗/移除與還原皆失敗, 新增階段成功/釋放tag失敗, 補掃), 每格斷言第1輪後與收斂後之狀態與該項結果
-//  G3. 補寫tag(收斂步驟, R-11 4; 全部狀態與數據有無之組合見unit-converge): 觸發任務在、完整任務與tag皆無, 且主鍵不在最新數據與既有數據者補寫tag使其經防抖收斂; 不論本輪有無差異皆執行; 最新數據為空、取數據失敗、主鍵不可作tag檔名者不處理; 未啟用刪除防抖者不寫tag而直接移除該筆紀錄
+//  G3. 補寫tag(收斂步驟, R-11 4; 全部狀態與數據有無之組合見unit-converge): 觸發任務在、完整任務與tag皆無, 且主鍵不在最新數據與既有數據者補寫tag使其經防抖收斂; 不論本輪有無差異皆執行; 最新數據為空、取數據失敗者不處理; 未啟用刪除防抖或主鍵不可作tag檔名者不寫tag而直接移除該筆紀錄
 //  收斂後一律為000(數據已無該主鍵), 無永久停住之起點與情境
 describe('tagOrder', function() {
 
@@ -299,7 +299,7 @@ describe('tagOrder', function() {
         assert.strict.equal(recordsOf(fd).trigger.get(id), '')
     })
 
-    it('補掃補寫tag: 主鍵不可作為tag檔名者(含路徑分隔字元)不補寫, 不產生error事件, 觸發任務原樣', async function() {
+    it('補掃補寫tag: 主鍵不可作為tag檔名者(含路徑分隔字元)不補寫, 不產生error事件, 直接移除觸發任務', async function() {
         let fd = newCase('recover-badname')
         w.fsCreateFolder(fd)
         recordsOf(fd).trigger.set('a/b', 'hS')
@@ -307,8 +307,7 @@ describe('tagOrder', function() {
         let r = await round(fd, 'gone')
         assert.strict.deepEqual(r.msLog.error, [])
         assert.strict.deepEqual(fs.readdirSync(dirsOf(fd).fdTagRemove), [])
-        assert.strict.equal(recordsOf(fd).trigger.get('a/b'), 'hS')
-        assert.strict.equal(recordsOf(fd).trigger.get('..'), 'hS')
+        assert.strict.deepEqual(Object.keys(recordsOf(fd).trigger.readKp()), [])
     })
 
     it('補掃補寫tag: 單筆寫tag失敗記error事件(proc-coreRetake, 含主鍵), 其餘照常補寫, 本輪照常結束', async function() {

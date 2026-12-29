@@ -9,7 +9,7 @@ import { pending } from './tools/tagCell.mjs'
 
 //規格對應(R-03, 逐項處理之失敗隔離):
 //  I1. funRemove、funAdd、funModify任一項失敗(同步拋錯、回傳之Promise被reject, 或其後任務狀態更新失敗)不中止本輪, 其餘項(同階段與其後階段)照常處理, 不發出cancel-stage-main與cancel-stage-beforeEnd
-//  I2. 各失敗項發出1筆type為error之change事件與srLog.error紀錄{ event, [keyId], msg: 原錯誤訊息 }(錯誤有字串代碼者另有code), 不發出該項之done
+//  I2. 各失敗項發出1筆type為error之change事件與srLog.error紀錄{ event, [keyId], msg: 原錯誤訊息 }(錯誤有字串代碼者另有code, 有整數之httpStatus者另有httpStatus; 該筆無法轉為JSON者為固定訊息, 見unit-rowJson), 不發出該項之done
 //  I3. 本輪有失敗項時, 逐項處理結束後發出1筆type為warn之fail-items-stage-main事件{ numFail, items, msg: 'some items failed' }, 全部成功時不發
 //  I4. funBeforeEnd收到結果物件{ success: { add, modify, remove }, failed: [{ id, mode, event, msg }], msgCancel, compare }, end事件之監聽函數收到同內容, 兩者為各自獨立之副本
 //  I4之1. compare為比對所得之筆數{ numRemove, numAdd, numModify, numSame }(與proc-compare事件同名同值), 不論其後有無差異或失敗; 該輪未完成比對者為null
@@ -456,7 +456,7 @@ describe('itemFail', function() {
             assert.strict.deepEqual(r.endArg, expectResult(failed))
             assert.strict.deepEqual(r.before, [expectResult(failed)])
             assert.strict.deepEqual(itemErrors(r).map((v) => [v.event, v.id]), [[evByMode[mode], id]])
-            assert.ok(itemErrors(r)[0].msg.includes('BigInt'), 'error event keeps the original message')
+            assert.strict.equal(itemErrors(r)[0].msg, 'a row of funGetNew can not be converted to JSON')
             assert.strict.deepEqual(r.msChange.filter((v) => v.event === evSum).map((v) => v.items), [failed])
             assert.strict.deepEqual([r.state.actual(id), r.state.trigger(id)], ['pending', false])
             assert.strict.deepEqual(r.msChange.filter((v) => String(v.event).startsWith('cancel-')), [])

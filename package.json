@@ -1,13 +1,13 @@
 {
   "name": "w-data-scheduler",
-  "version": "1.0.108",
+  "version": "1.0.109",
   "description": "比對新舊數據,依新增、修改、刪除驅動任務之工具",
   "main": "dist/w-data-scheduler.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.129"
+    "wsemi": "^1.9.130"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.46"
+    "w-package-tools": "^1.1.47"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",

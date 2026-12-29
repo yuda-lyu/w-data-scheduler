@@ -20,6 +20,7 @@ A scheduler for data.
 - 不適用:資料之單向同步請用 w-data-syncer;分階段抓取與去重請用 w-data-pipeline;任務狀態紀錄與告警請用 w-sysstate
 - 不適用:同一組任務紀錄資料夾同時執行多輪(同一行程內後到之輪取消;不同行程須由外部排程避免)
 - 不適用:多個數據來源共用同一組任務紀錄資料夾(兩份清單皆無之主鍵,其紀錄會被移除)或共用同一個 `fdTagRemove`(同主鍵之項目會互相等候),三個資料夾請每個來源各給一組
+- 不適用:一輪有數千筆以上且每筆處理極快者:每筆新增與修改各重寫任務紀錄 3 次、刪除 2 次(使中途中斷之輪不重做已完成者),每次重寫整份檔案,故每筆耗時隨紀錄總筆數增加.實測(NTFS 固態硬碟,每筆資料約 100 位元組)每筆新增或修改於紀錄 200 筆時約 10～15 毫秒、2,000 筆約 16 毫秒、5,000 筆約 32 毫秒,刪除於 2,000 筆約 15 毫秒、5,000 筆約 23 毫秒,主機忙碌時可達數倍;每筆含下載或寫入資料庫者,此時間通常可忽略
 - 使用端函數(funGetNew、funGetCurrent、funAdd、funModify、funRemove、funAfterStart、funBeforeEnd)須自帶時限:永不完成者該輪不會結束,同一行程內使用同一組資料夾之後續各輪皆取消
 
 ## API 一覽
@@ -163,25 +164,63 @@ ev.on('end', (r) => {
 })
 ```
 
+## 已知限制
+- 內容是否相同依各筆數據之 `JSON.stringify` 結果比對(欄位順序不同視為相同):`NaN`、`Infinity`、`-Infinity` 與 `null` 視為相同,`-0` 與 `0` 相同,值為 `undefined` 者與沒有該欄位相同,`Map` 與 `Set` 之內容、函數不列入比對.須分辨者請先轉為字串等可由 JSON 表示之值
+- 各筆數據須能轉為 JSON.含 `BigInt`、循環參照、巢狀過深,或其 `toJSON` 拋錯者:該主鍵同時在兩份清單時整輪取消(不只略過該筆),`error` 事件指出是哪一份清單與主鍵;只在最新清單時於 `funAdd` 成功後該項失敗(巢狀過深者視深度可能不失敗)
+- `fdTagRemove` 須放在保留檔名原字元之檔案系統(NTFS、ext4、APFS 皆是);主鍵只差 Unicode 正規化形式者視為不同主鍵
+- 啟用 `timeToleranceRemove` 時,`fdTagRemove` 與 `fdTaskCpActualSrc` 須在同一磁碟機或同一網路分享之下,搬移整個專案後才認得先前之刪除 tag;否則搬移後須自行刪除 `fdTagRemove` 內之舊 tag(待刪者重新起算容許時間)
+
 ## Breaking changes
+
+### A key that can not be a delete tag file name is removed without waiting
+Applies to the release after 1.0.108. Only with `timeToleranceRemove > 0`.
+
+- **Before**: a key that can not name a file (for example with `/`, or on Windows a reserved device name or a name that ends with a dot) can not have a delete tag. `funAdd` and `funRemove` were called for such an item, but then it failed with `failed to update task state`. Records that it already had (written by `funModify`, or in rounds with `timeToleranceRemove` 0) were never removed, and nothing was reported once the item was in neither list, so the readers of `fdTaskCpSrc` did not receive the removal.
+- **Now**: such an item is handled as with `timeToleranceRemove` 0. The other items still wait.
+  - `funAdd` succeeded: both records are written and the item is listed in `success.add`.
+  - `funRemove` succeeded: the trigger record and then the record of the full task are removed in the same round, the item is listed in `success.remove`, and one `warn` event is emitted (also given to `srLog.warn`): `{ event: 'proc-remove-callfun-remove', id: 'a/b', msg: 'key value can not be used as a tag file name, removed without waiting' }`.
+  - Records of such a key that is in neither list, for example left by an earlier version, are removed in the first round (`remove-record`). When a trigger record is removed, the same `warn` is emitted with `event: 'proc-retake-remove'` and `from: 'debounce'`.
+  - Keys that differ only by letter case are not part of this change.
+- **Migration**: when every removal must wait, use keys that are valid file names (for example, encode them in `funGetNew` and `funGetCurrent`; changing a key makes the item appear as removed and added again). If your code expects these items in `failed`, read `success` or the `warn` event instead.
+
+### `error` events and records carry `httpStatus`
+Applies to the release after 1.0.108.
+
+- **Before**: of the fields of the original error, only a string `code` was in the `error` events and in the records given to `srLog.error`. The HTTP status of a failed download, for example 401 or 503, was not in them.
+- **Now**: when the original error has an integer `httpStatus`, the event and the record have the same `httpStatus`, next to `code`. A string such as `'401'`, any other value and the `cause` of the error are not used. When `opt.keyId` is `'httpStatus'`, that field keeps the key value of the item, as with `'code'`; the other of the two fields is still included. The entries of `failed` are unchanged.
+- **Migration**: allow the extra field if you compare whole event objects.
+
+### An event names the row that can not be converted to JSON
+Applies to the release after 1.0.108.
+
+- **Before**: when a row in both lists could not be converted to JSON (for example it has a `BigInt` or a circular reference), the round was canceled and the `error` event had only the message of the JavaScript engine, without the key. That message could contain field names of the row.
+- **Now**: the round is still canceled as a whole. The `proc-compare` `error` event has the key of the first such row, and `msg` is `a row of funGetNew can not be converted to JSON` or `a row of funGetCurrent can not be converted to JSON`. The content of the row is not included. The `error` event of a single item whose row can not be converted has the same `msg`.
+- **Migration**: compare with the messages above if you match the text of these errors.
+
+### `release-tag` is only reported when a tag was deleted
+Applies to the release after 1.0.108. Only with `timeToleranceRemove > 0`.
+
+- **Before**: when a tag file was replaced by a tag of another source, or disappeared, between its check and its deletion, nothing was deleted, but `release-tag` was still reported, and `done` by the retake.
+- **Now**: a `warn` event with the key and `msg: 'tag file changed or disappeared after it was checked, not released'` is reported instead, and the retake does not report `done` for that key.
+- **Migration**: nothing to change, unless you count these events.
 
 ### Each source needs its own `fdTagRemove`, and a delete tag records which source wrote it
 Applies to the release after 1.0.107. Only with `timeToleranceRemove > 0`.
 
 - **Before**: when several sources used the same `fdTagRemove`, one source could delete the tag of another source that has the same key. The trigger record of the removed item was then released late or never, so the readers of `fdTaskCpSrc` did not receive the removal. The documentation did not say that the folder must not be shared.
-- **Now**: use one `fdTagRemove` for each source, like the two folders of the task records. A tag file has one more field: `{"time":"…","hash":"","idSrc":"…"}`. `idSrc` is a hash of where `fdTaskCpActualSrc` lies relative to `fdTagRemove`; it does not contain the path, and it stays the same when the whole project is moved.
+- **Now**: use one `fdTagRemove` for each source, like the two folders of the task records. A tag file has one more field: `{"time":"…","hash":"","idSrc":"…"}`. `idSrc` is a hash of where `fdTaskCpActualSrc` lies relative to `fdTagRemove`; it does not contain the path, and it stays the same when the whole project is moved, provided that both folders are on the same drive or the same network share.
   - When the folder is shared by mistake, a tag of another source is not deleted, rewritten or released; its own source releases it.
   - A round that finds such a tag emits one `warn` event `{ event: 'foreign-tag', msg: 'fdTagRemove has tag files of another source, use one folder for each source' }` (also given to `srLog.warn`). It does not list the keys.
   - A removed item whose key already has a tag of another source fails with `failed to update task state` before `funRemove` is called (the `error` event has `msg: 'tag file of this key belongs to another source'`). It is tried again in every round and succeeds once that tag is gone.
   - A tag without `idSrc` (written by an earlier version) is handled as a tag of the source that reads it, as before.
-- **Migration**: give each source its own `fdTagRemove`. If you change where one of the two folders lies relative to the other, or stop using a source that shared the folder, the tags written before count as tags of another source: delete these files by hand. A removal that was pending then starts to wait again in the next round. If your code reads tag files, allow the extra field.
+- **Migration**: give each source its own `fdTagRemove`. If you change where one of the two folders lies relative to the other, move one of them while they are on different drives or shares, or stop using a source that shared the folder, the tags written before count as tags of another source: delete these files by hand. A removal that was pending then starts to wait again in the next round. If your code reads tag files, allow the extra field.
 
 ### The key value no longer replaces the fixed fields of an event
 Applies to the release after 1.0.107. Only when `opt.keyId` is `'type'`, `'event'`, `'msg'` or `'from'`.
 
 - **Before**: the events of an item have the key value in a field with the name of `opt.keyId`. With one of these four names, the key value replaced the type or the name of the event, or was itself replaced by the message.
-- **Now**: with one of these four names, the key value is in the field `id` (as in the entries of `failed`), and the fixed fields keep their meaning, both in `change` events and in the records given to `srLog`. With any other name, the field is unchanged. `'code'` is unchanged too: the field `code` has the key value, and the error code is left out of the events of an item.
-  - Fixed fields of the events: `type` (`'info'`, `'warn'` or `'error'`; only in `change` events), `event` and `msg`; depending on the event also `from`, `code`, `num`, `numRemove`, `numAdd`, `numModify`, `numSame`, `numFail`, `items`, `timeRunStart`, `timeRunEnd` and `timeRunSpent`.
+- **Now**: with one of these four names, the key value is in the field `id` (as in the entries of `failed`), and the fixed fields keep their meaning, both in `change` events and in the records given to `srLog`. With any other name, the field is unchanged. `'code'` is unchanged too: the field `code` has the key value, and the error code is left out of the events of an item (since the release after 1.0.108 also for `'httpStatus'`).
+  - Fixed fields of the events: `type` (`'info'`, `'warn'` or `'error'`; only in `change` events), `event` and `msg`; depending on the event also `from`, `code`, `httpStatus`, `num`, `numRemove`, `numAdd`, `numModify`, `numSame`, `numFail`, `items`, `timeRunStart`, `timeRunEnd` and `timeRunSpent`.
 - **Migration**: with one of these four names, read the key value from `id`.
 
 ### Changing the key of the data that `funAdd` or `funRemove` receives no longer changes which item is processed
@@ -209,7 +248,7 @@ Applies to the release after 1.0.107.
 Applies to the release after 1.0.105. Only with `timeToleranceRemove > 0` on Windows. Requires `wsemi` 1.9.128 or later.
 
 - **Before**: a key value that is a reserved device name (`CON`, `NUL`, `COM1`, also with an extension such as `nul.txt`) or ends with a dot or a space was accepted. Its tag was written to a file that other programs on Windows may not be able to open or delete.
-- **Now**: such a key value is handled like the other invalid ones: `funAdd` / `funRemove` are still called, but the item fails (`failed to update task state`; the `error` event carries `invalid key value for tag file`), its task records are not updated and no tag file is read, written or deleted. The other items are processed.
+- **Now**: such a key value is handled like the other invalid ones: `funAdd` / `funRemove` are still called, but the item fails (`failed to update task state`; the `error` event carries `invalid key value for tag file`), its task records are not updated and no tag file is read, written or deleted. The other items are processed. (Since the release after 1.0.108, such an item no longer fails but is removed without waiting, see above.)
 - **Migration**: encode such key values in `funGetNew` and `funGetCurrent` (changing a key value makes the item appear as removed and added again). A tag file of such a name that an earlier version left in `fdTagRemove` is reported in every round and kept; delete it by hand, for example with `fsDeleteFile` of `wsemi`.
 
 ### The rejection for an unusable `fdTagRemove` carries `code` in more cases
@@ -324,7 +363,7 @@ Applies to the release after 1.0.104. Only with `useShowLog` (the default).
 Applies to the release after 1.0.104. Only with `timeToleranceRemove > 0`.
 
 - **Before**: `funRemove` was called first, and the item failed afterwards because a tag of another key differs only by letter case. Your current data then no longer had the item, so no later round found the difference and the trigger record stayed forever. The same could happen when `fdTagRemove` could not be listed or was gone.
-- **Now**: both cases are checked before `funRemove`. The item fails with `failed to update task state` without calling `funRemove`, and it is tried again in every round until the other tag is gone or the folder can be listed. The folder is listed once per round for this check, and items that have no tag yet are checked as well: while the folder can not be listed or is gone, all removed items of the round fail (`failed to read tag folder` in the `error` events), also those that could be processed before because only the listing failed. Items whose key is not a valid tag file name are not checked here and fail after `funRemove`, as before. A numeric key now finds its own tag (it is compared as text); before, its tag was taken as the tag of another key.
+- **Now**: both cases are checked before `funRemove`. The item fails with `failed to update task state` without calling `funRemove`, and it is tried again in every round until the other tag is gone or the folder can be listed. The folder is listed once per round for this check, and items that have no tag yet are checked as well: while the folder can not be listed or is gone, all removed items of the round fail (`failed to read tag folder` in the `error` events), also those that could be processed before because only the listing failed. Items whose key is not a valid tag file name are not checked here and fail after `funRemove`, as before (since the release after 1.0.108 they succeed and are removed without waiting, see above). A numeric key now finds its own tag (it is compared as text); before, its tag was taken as the tag of another key.
 - **Migration**: do not use keys that differ only in letter case. If you count the calls of `funRemove`, expect none for such an item.
 
 ### A round is canceled while another round of the same process uses the same task record folders
@@ -385,7 +424,7 @@ Applies to the release after 1.0.79. Requires `wsemi` 1.9.86 or later.
 
 - **Before**: when a record folder (`fdTaskCpActualSrc` or `fdTaskCpSrc`) could not be used, or its record file could not be read or written, the round continued and the items were reported as successful although their state was not saved. A record file whose content was not a JSON object was treated as having no record.
 - **Now**: when a record folder cannot be created or used as a folder, the promise returned by `WDataScheduler` rejects with `invalid fdTaskCpActualSrc: can not be created or used as a folder` or `invalid fdTaskCpSrc: can not be created or used as a folder` (`code` is set for system errors), and nothing is detected. When a record cannot be read, parsed or written later, the item fails (`failed to update task state` in the round result; the `error` event carries `failed to read task record`, `invalid task record: must be a JSON object` or `failed to write task record`). During the debounce retake such a failure records an `error` event `proc-coreRetake`, and the tag and its trigger record are kept for the next round.
-- **Migration**: make sure both record paths are usable folders. Repair a broken `fpHash.json` in them, or delete it to start with empty records. Handle the rejection of `WDataScheduler`.
+- **Migration**: make sure both record paths are usable folders. Repair a broken `fpHash.json` in them and save it as UTF-8 without a byte order mark (BOM), or delete it to start with empty records. Handle the rejection of `WDataScheduler`.
 
 ### Key values are checked before they are used as delete tag file names
 Applies to the release after 1.0.79.
@@ -393,7 +432,7 @@ Applies to the release after 1.0.79.
 Only with `timeToleranceRemove > 0`, where the key value of an item names its tag file in `fdTagRemove`.
 
 - **Before**: the key value was put into the file path without a check, so depending on the value the tag operation failed with a file system error, or did not act on a tag file of that item while the item was reported as successful.
-- **Now**: the key value must be a single file name (`isFileName` of `wsemi`, according to the running platform): no `/` or `\`, not `.` or `..`, and on Windows also no `:` `<` `>` `"` `|` `?` `*` or control characters; the resulting path must stay inside `fdTagRemove`. Otherwise `funAdd` / `funRemove` are still called, but the item fails (`failed to update task state`; the `error` event carries `invalid key value for tag file`), its task records are not updated and no tag file is read, written or deleted. The other items are processed. The retake reports a tag file with such a name in every round and keeps it. `funModify` and rounds without `timeToleranceRemove` are not affected.
+- **Now**: the key value must be a single file name (`isFileName` of `wsemi`, according to the running platform): no `/` or `\`, not `.` or `..`, and on Windows also no `:` `<` `>` `"` `|` `?` `*` or control characters; the resulting path must stay inside `fdTagRemove`. Otherwise `funAdd` / `funRemove` are still called, but the item fails (`failed to update task state`; the `error` event carries `invalid key value for tag file`), its task records are not updated and no tag file is read, written or deleted (since the release after 1.0.108 such an item no longer fails but is removed without waiting, see above). The other items are processed. The retake reports a tag file with such a name in every round and keeps it. `funModify` and rounds without `timeToleranceRemove` are not affected.
 - **Migration**: return key values that are valid file names (for example, encode them in `funGetNew` and `funGetCurrent`; changing a key value makes the item appear as removed and added again). Remove by hand any file left in `fdTagRemove` for such a key by earlier versions.
 
 ### A failed tag file deletion reports a fixed message

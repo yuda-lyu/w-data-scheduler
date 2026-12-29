@@ -10,7 +10,9 @@ import { withDateFail, withFsFail } from './tools/mockEnv.mjs'
 //  E2. 全部錯誤出口皆適用: funAfterStart、funGetNew、funGetCurrent、比對、funBeforeEnd、逐項處理(使用端函數與任務狀態)、移除完整任務失敗後之還原、收斂步驟(單筆與整體)、補掃(逐tag與整體)、建立紀錄前
 //  E3. 監聽函數拋錯之listener-error紀錄同樣帶code
 //  E4. 主鍵欄位名為code者, 該欄位為主鍵值, 不被錯誤代碼覆寫
-//  E5. failed、fail-items-stage-main之items、funBeforeEnd與end之結果不帶code
+//  E5. failed、fail-items-stage-main之items、funBeforeEnd與end之結果不帶code與httpStatus
+//  E6. 錯誤之httpStatus為有限整數者, 與code於同一處帶出(E2、E3之全部出口); 其他型別(字串不轉型)、非整數、非有限值、未給或讀取拋錯者無此鍵, 事件照常發出; code與httpStatus各自判定, 一者無效或讀取拋錯不影響另一者
+//  E7. 主鍵欄位名為httpStatus者, 該欄位為主鍵值, 不被錯誤之httpStatus覆寫, code照帶; 主鍵欄位名為code者httpStatus照帶
 describe('errCode', function() {
 
     this.timeout(60000)
@@ -198,6 +200,115 @@ describe('errCode', function() {
         assert.strict.deepEqual(r.endArg.failed, [{ id: 'x1', mode: 'add', event: 'proc-add-callfun-add', msg: 'funAdd failed' }])
     })
 
+    //E6
+    let mkHttp = (httpStatus, o = {}) => Object.assign(new Error(msg), { httpStatus, ...o })
+
+    for (let [name, opt, expected] of stages) {
+        it(`${name}拋出帶httpStatus之錯誤: 事件與紀錄帶code與httpStatus`, async function() {
+            let err = mkHttp(503, { code: expected[0].code })
+            let fun = async () => {
+                throw err
+            }
+            let r = await runRound(newCase(`http-${name}`), { ...dataOf('gone'), ...opt, [name]: fun })
+            assert.strict.deepEqual(errorsOf(r), expected.map((v) => ({ ...v, httpStatus: 503 })))
+        })
+    }
+
+    it('錯誤事件與紀錄之欄位順序: event與主鍵在前, 其後為code、httpStatus, 訊息在最後', async function() {
+        let r = await runRound(newCase('http-order'), {
+            ...dataOf('add'),
+            funAdd: async () => {
+                throw mkHttp(503, { code: 'E_HTTP' })
+            },
+        })
+        let ks = ['event', 'id', 'code', 'httpStatus', 'msg']
+        assert.strict.deepEqual(errorsOf(r).map((v) => Object.keys(v)), [ks])
+        assert.strict.deepEqual(r.msChange.filter((v) => v.type === 'error').map((v) => Object.keys(v)), [['type', ...ks]])
+    })
+
+    it('數據之讀取拋出帶httpStatus之錯誤: 比對與收斂步驟整體之錯誤皆帶httpStatus', async function() {
+        let item = {
+            get id() {
+                throw mkHttp(502)
+            },
+        }
+        let r = await runRound(newCase('http-compare'), { timeToleranceRemove: timeToleranceCell, funGetNew: async () => [item], funGetCurrent: async () => [] })
+        assert.strict.deepEqual(errorsOf(r), [{ event: 'proc-compare', httpStatus: 502, msg }])
+        let { item: item2, onChange } = itemBreakAfterCompare(mkHttp(504))
+        let fun = async () => [item2]
+        let r2 = await runRound(newCase('http-converge'), { timeToleranceRemove: timeToleranceCell, funGetNew: fun, funGetCurrent: fun }, { onChange })
+        assert.strict.deepEqual(errorsOf(r2), [{ event: 'proc-coreRetake', from: 'debounce', httpStatus: 504, msg }])
+    })
+
+    let mkGetter = (name, o) => {
+        let e = Object.assign(new Error(msg), o)
+        Object.defineProperty(e, name, {
+            get() {
+                throw new Error('getter')
+            },
+        })
+        return e
+    }
+    let https = [
+        ['整數401', () => mkHttp(401), { httpStatus: 401 }],
+        ['整數0', () => mkHttp(0), { httpStatus: 0 }],
+        ['字串', () => mkHttp('401'), {}],
+        ['Number物件', () => mkHttp(Object(401)), {}],
+        ['NaN', () => mkHttp(NaN), {}],
+        ['Infinity', () => mkHttp(Infinity), {}],
+        ['小數', () => mkHttp(1.5), {}],
+        ['null', () => mkHttp(null), {}],
+        ['讀取拋錯', () => mkGetter('httpStatus', {}), {}],
+        ['讀取拋錯而code有效', () => mkGetter('httpStatus', { code: 'E_HTTP' }), { code: 'E_HTTP' }],
+        ['整數而code讀取拋錯', () => mkGetter('code', { httpStatus: 401 }), { httpStatus: 401 }],
+        ['整數而code為數字', () => mkHttp(401, { code: 401 }), { httpStatus: 401 }],
+        ['整數而code有效', () => mkHttp(401, { code: 'E_HTTP' }), { code: 'E_HTTP', httpStatus: 401 }],
+        ['未給而statusCode與status為整數', () => Object.assign(new Error(msg), { statusCode: 401, status: 401 }), {}],
+    ]
+    for (let i = 0; i < https.length; i++) {
+        let [name, fn, expected] = https[i]
+        it(`錯誤之httpStatus為${name}: 事件另帶之欄位為${JSON.stringify(expected)}`, async function() {
+            let r = await runRound(newCase(`http${i}`), {
+                ...dataOf('gone'),
+                funGetNew: async () => {
+                    throw fn()
+                },
+            })
+            assert.strict.deepEqual(errorsOf(r), [{ event: 'proc-callfun-getNew', ...expected, msg }])
+        })
+    }
+
+    //E7
+    it('主鍵欄位名為httpStatus或code: 該欄位保留主鍵值, 另一欄位照帶', async function() {
+        for (let [keyId, id, expected] of [
+            ['httpStatus', 'x1', { httpStatus: 'x1', code: 'E_HTTP' }],
+            ['httpStatus', 7, { httpStatus: 7, code: 'E_HTTP' }],
+            ['code', 'x1', { code: 'x1', httpStatus: 503 }],
+        ]) {
+            let r = await runRound(newCase(`key-${keyId}-${id}`), {
+                keyId,
+                funGetNew: async () => [{ [keyId]: id, hash: 'h' }],
+                funGetCurrent: async () => [],
+                funAdd: async () => {
+                    throw mkHttp(503, { code: 'E_HTTP' })
+                },
+            })
+            assert.strict.deepEqual(errorsOf(r), [{ event: 'proc-add-callfun-add', ...expected, msg }])
+            assert.strict.deepEqual(r.endArg.failed, [{ id, mode: 'add', event: 'proc-add-callfun-add', msg: 'funAdd failed' }])
+        }
+    })
+
+    it('change監聽函數拋出帶httpStatus之錯誤: listener-error紀錄帶httpStatus', async function() {
+        let r = await runRound(newCase('http-listener'), dataOf('gone'), {
+            onChange: (v) => {
+                if (v.event === 'start') {
+                    throw mkHttp(500)
+                }
+            },
+        })
+        assert.strict.deepEqual(r.msLog.error, [{ event: 'listener-error', name: 'change', httpStatus: 500, msg }])
+    })
+
     //E3
     it('change監聽函數拋出帶code之錯誤: listener-error紀錄帶code; 數字code不帶', async function() {
         for (let [code, extra] of [['EBUSY', { code: 'EBUSY' }], [11000, {}]]) {
@@ -213,12 +324,14 @@ describe('errCode', function() {
     })
 
     //E5
-    it('failed、warn之items、funBeforeEnd與end之結果恰為四鍵, 不帶code', async function() {
+    it('failed、warn之items、funBeforeEnd與end之結果恰為四鍵, 不帶code與httpStatus', async function() {
         let before = null
         let r = await runRound(newCase('four'), {
             funGetNew: async () => [itemOf('k')],
             funGetCurrent: async () => [],
-            funAdd: boom('ENOSPC'),
+            funAdd: async () => {
+                throw mkHttp(503, { code: 'E_HTTP' })
+            },
             funBeforeEnd: async (v) => {
                 before = v
             },

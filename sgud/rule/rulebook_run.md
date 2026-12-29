@@ -10,7 +10,7 @@
 3. 重疊者本輪取消:不登記、**不移除他輪之登記**、不呼叫任何使用端函數(含 `funAfterStart`、`funBeforeEnd`);`delay(1)` 後(使呼叫端已掛上監聽)發 1 筆 warn `{ event: 'cancel-stage-main', msg: 'another round is running with the same task record folders' }`(change 事件與 `srLog.warn`;`useShowLog` 時 console 另輸出同文字加 `, task canceled`),再發 `end`(`success` 各陣列與 `failed` 為空,`msgCancel` 為同一文字).回傳之 Promise 照常 resolve,與 `no data`、`no difference` 之取消同一類.
 4. 登記於補掃結束後、**發出 `end` 之前**移除,放在 `finally`,任何錯誤路徑皆會移除;`end` 監聽函數內可立即起下一輪.
 5. **`fdTagRemove` 每個來源各用一個**(同兩個紀錄資料夾;README 與 JSDoc 須載明),但不列入上列判定:只共用 tag 資料夾者不會改寫同一份紀錄,不取消其輪.誤用時以 tag 所記之來源識別避免互相處置:
-   - 所寫之 tag 帶 `idSrc`:`fdTaskCpActualSrc` 相對於 `fdTagRemove` 之實際路徑(`fsRealPath`,分隔字元一律 `/`)之 SHA-256 雜湊,不含路徑原文;建構時算 1 次.整個專案搬移後不變;只改變其一之相對位置者即成另一來源.計算方式不得改動:一改,使用端既有之 tag 全部成為他來源而不釋放(值由測試釘住).
+   - 所寫之 tag 帶 `idSrc`:`fdTaskCpActualSrc` 相對於 `fdTagRemove` 之實際路徑(`fsRealPath`,分隔字元一律 `/`)之 SHA-256 雜湊,不含路徑原文;建構時算 1 次.兩資料夾在同一磁碟機或同一網路分享之下者,整個專案搬移後不變(磁碟機不同者相對路徑即絕對路徑,分享不同者含分享名,搬移後成另一來源,由使用端刪除舊 tag;README 與 JSDoc 載明,不另處理);只改變其一之相對位置者即成另一來源.計算方式不得改動:一改,使用端既有之 tag 全部成為他來源而不釋放(值由測試釘住).
    - 讀到之 tag 其 `idSrc` 為非空字串且與自己相異者為他來源之 tag(`'foreign'`);無此欄位、非字串、空字串、內容無法判讀或讀取失敗者**視為自己之 tag**(較早版本所寫者沒有此欄位,處置同以往).
    - 他來源之 tag 不刪除、不改寫、不釋放,亦不因之移除自己之觸發任務;刪除項之主鍵已有他來源之 tag 者於 `funRemove` 之前即失敗;收斂步驟須寫 tag 者略過.處置同 `'other'`(R-09 8).
    - 一輪內首次讀到他來源之 tag 時發 1 筆 warn `{ event: 'foreign-tag', msg: 'fdTagRemove has tag files of another source, use one folder for each source' }`(`change` 事件與 `srLog.warn`),其後不再發;固定文字,不列主鍵.

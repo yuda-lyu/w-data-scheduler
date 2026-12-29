@@ -841,45 +841,24 @@ describe('converge', function() {
             assert.ok(fs.statSync(fpTagOf(fd)).isDirectory())
         })
 
-        it('主鍵不可作為tag檔名: 兩紀錄不變, 無error事件', async function() {
-            for (let where of ['00', '11']) {
-                for (let label of ['001', '010', '011']) {
-                    let fd = newCase()
-                    w.fsCreateFolder(dirsOf(fd).fdTagRemove)
-                    let rec = recordsOf(fd)
-                    label[1] === '1' && rec.actual.set('a/b', 'hA')
-                    label[2] === '1' && rec.trigger.set('a/b', 'hS')
-                    let r = await roundAt(t0, fd, mkWorld(where === '11', where === '11', 'a/b'))
-                    assert.deepEqual([rec.actual.get('a/b'), rec.trigger.get('a/b'), r.msLog.error], [label[1] === '1' ? 'hA' : '', label[2] === '1' ? 'hS' : '', []])
-                }
-            }
-        })
-
-        it('主鍵不可作為tag檔名而完整任務為註記值(變更階段所留): 主鍵同時在兩份數據者補齊, 皆不在者不處理', async function() {
-            for (let [has, expected] of [[true, [hashOf(itemOf('a/b')), hashOf(itemOf('a/b'))]], [false, [pending, 'hS']]]) {
-                let fd = newCase()
-                w.fsCreateFolder(dirsOf(fd).fdTagRemove)
-                let rec = recordsOf(fd)
-                rec.actual.set('a/b', pending)
-                rec.trigger.set('a/b', 'hS')
-                let r = await roundAt(t0, fd, mkWorld(has, has, 'a/b'))
-                assert.deepEqual([rec.actual.get('a/b'), rec.trigger.get('a/b'), r.msLog.error], [...expected, []])
-            }
-        })
-
-        it('未啟用刪除防抖: 主鍵不可作為tag檔名者與他主鍵處置相同', async function() {
+        it('主鍵不可作為tag檔名: 啟用與未啟用刪除防抖皆與他主鍵處置相同, 在兩份數據者補齊兩紀錄, 皆不在者移除兩紀錄', async function() {
             let hash = hashOf(itemOf('a/b'))
-            for (let [has, label] of [[true, '001'], [true, '010'], [false, '001'], [false, '010'], [false, '011']]) {
-                let fd = newCase()
-                let rec = recordsOf(fd)
-                if (label[1] === '1') {
-                    rec.actual.set('a/b', hash)
+            for (let opt of [{}, optOff]) {
+                for (let has of [true, false]) {
+                    for (let label of ['001', '010', '011', '0p0', '0p1']) {
+                        let fd = newCase()
+                        w.fsCreateFolder(dirsOf(fd).fdTagRemove)
+                        let rec = recordsOf(fd)
+                        if (label[1] !== '0') {
+                            rec.actual.set('a/b', label[1] === 'p' ? pending : hash)
+                        }
+                        if (label[2] === '1') {
+                            rec.trigger.set('a/b', hash)
+                        }
+                        let r = await roundAt(t0, fd, mkWorld(has, has, 'a/b'), opt)
+                        assert.deepEqual([rec.actual.get('a/b'), rec.trigger.get('a/b'), r.msLog.error], [has ? hash : '', has ? hash : '', []], `${opt === optOff} ${has} ${label}`)
+                    }
                 }
-                if (label[2] === '1') {
-                    rec.trigger.set('a/b', hash)
-                }
-                let r = await roundAt(t0, fd, mkWorld(has, has, 'a/b'), optOff)
-                assert.deepEqual([rec.actual.get('a/b'), rec.trigger.get('a/b'), r.msLog.error], [has ? hash : '', has ? hash : '', []], `${has} ${label}`)
             }
         })
 

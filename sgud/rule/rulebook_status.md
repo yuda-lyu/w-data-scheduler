@@ -2,51 +2,16 @@
 
 本檔為 `rulebook.md` 之分冊(2026-12-26 起,只搬移),總說明與〈分冊索引〉見該檔.內文之「本檔」「上節」「下表」等為拆分前之說法,所引之條號與節依〈分冊索引〉找到所在之檔.
 
-## R-08 任務狀態紀錄之失敗回報
-
-**規則**
-1. 兩紀錄(`fdTaskCpActualSrc`、`fdTaskCpSrc`)之 `fsTaskCp` 於建構期以 `genTaskCp` 建立;拋錯(資料夾無法建立或使用、`fpHash.json` 已存在而非檔案)時改拋固定訊息 `invalid <opt 名>: can not be created or used as a folder`(原錯誤有 `code` 者設於 `code`;不帶路徑與原錯誤訊息),`WDataScheduler` 回傳之 Promise reject,不進行偵測.選項之檢測(含 `funGetNew`／`funGetCurrent`、路徑含 NUL〔訊息 `invalid opt.<名>: must not contain a NUL character`〕)先於此,依 R-10;啟用刪除防抖時 `fdTagRemove` 以同一格式之訊息判定(`mkFolderErr`,見 R-10).
-2. `buildSrc()` 於 `coreDetect` 呼叫;不得把 `fsTaskCp` 之建立移回 `coreDetect`.**補掃接在主階段之後**(`pmDetect.then(coreRetake)`),不等待、不輪詢:主階段提早取消者補掃照常執行(未取得最新數據者不釋放任何項目,R-04 8);主階段於建立紀錄前即失敗(`otkSrc` 為 `null`)者補掃直接結束.`end` 於補掃之後發出.
-   - **到期以本輪起始時刻判定**:補掃之 `timeNow` 取 `timeRound`(`coreDetect` 開始時之 `Date.now()`,主階段之前),不得於補掃開始時另取現在時間.主階段之耗時不算進容許時間:前一輪之 tag 於主階段執行期間才到期者(含 `funGetNew` 緩慢後失敗之輪)留待下一輪.
-   - **本輪寫入之 tag 不於同輪釋放**:`addTagRemove` 寫入成功後把主鍵之字串形式(即 tag 之實際檔名)記入本輪之 `keysTagRound`,補掃先略過其中者.不能只憑時間比較:tag 之時間只到秒並捨去不足 1 秒者,可早於本輪起始時刻達 999 毫秒;系統時間亦可能於輪內被往回調整.
-3. 逐項處理之紀錄讀取、解析、寫入失敗(`fsTaskCp` 拋固定訊息)由 R-03 之任務狀態更新段接住,該項列 `failed`,不列 `success`.不得吞掉紀錄函數之拋錯.
-4. 補掃之紀錄讀寫失敗依 R-04 4(記 error、保留 tag 與觸發任務).
-5. JSDoc 與 README〈Breaking changes〉須載明.
-6. **三個工作資料夾須互相獨立**(`chkFolders`):`fdTaskCpActualSrc`、`fdTaskCpSrc` 與啟用刪除防抖時之 `fdTagRemove`,任兩個不得為同一處或互相包含.以 wsemi `fsIsPathOverlap` 依實際位置判定(跟進連結;尚不存在者依其既存之上層;不分大小寫之檔案系統上只差大小寫者為同一處),不自寫路徑比較.
-   - 判定兩次:全部選項檢測通過後、建立任何資料夾之前一次,重疊者於此拒絕而不留下資料夾;三個資料夾皆建立之後再一次,建立後才解析至同一處者於此判得.
-   - 固定訊息 `invalid working folders: they must not be the same or contain one another`;實際位置讀不到而無從判定者(`fsIsPathOverlap` 拋錯)不得當成沒有重疊,於第二次判定時拒絕,訊息 `invalid working folders: they must be paths whose real location can be read`.皆不帶路徑、不帶 `code`、不轉出原錯誤.第一次判定不出者不於該處拒絕,使資料夾本身不可用者(如懸空之連結)仍為規則 1 與 R-10 5 之訊息.
-   - 未啟用刪除防抖者不使用 `fdTagRemove`,不論有無給予皆不納入(同 R-10 5).
-   - 啟用刪除防抖者其後取 `fdTagRemove` 與 `fdTaskCpActualSrc` 之實際路徑計算來源識別(R-13 5);任一取不到者以同一訊息 `invalid working folders: they must be paths whose real location can be read` 拒絕,不以所給之路徑文字代替.
-
-**why**:兩紀錄同一資料夾者,觸發端會讀到註記值,兩種紀錄互相覆寫;tag 資料夾與紀錄資料夾同一處者,補掃把紀錄檔當成 tag 而每輪報錯.使用端清空其中一夾時,落在其內之另一夾一併被刪.wsemi 1.9.86 之前紀錄讀寫失敗靜默,紀錄資料夾不可用時各項照列成功;1.9.86 起建立即拋錯、讀寫失敗拋出.若建立仍留在 `coreDetect` 內,資料夾不可用時 `end` 之結果看似「無任何項」.補掃與主階段並行而以輪詢等待 `otkSrc` 者,第一次檢查必不成立,每輪固定多約 1 秒;且主階段慢時,補掃會先於新增階段釋放再現項之 tag.補掃接在主階段之後而以當下時間判定者,主階段之耗時被算進容許時間:主階段長於容許時間時,本輪才寫入之 tag 於同輪即釋放,前一輪之 tag 亦因一次緩慢而失敗之取數據而釋放,其後該項再現即成為全新之新增(實測).
-
-**站點全集**(盤點指令:Grep `genTaskCp\(|fsTaskCp\(|(otkActualSrc|otkSrc)\.(get|set|remove)\(` 於 `src/`)
-- `genTaskCp` 呼叫 2 站、`fsTaskCp` 呼叫 1 站(在 `genTaskCp` 內),建構期
-- 逐項處理段:`remove` 3 站(刪除階段:未啟用防抖時觸發任務與完整任務各 1〔依此順序〕,啟用防抖時只移除完整任務 1〔觸發任務留給補掃,R-11〕)、`set` 4 站(新增、變更階段各 2,先觸發任務後完整任務),皆在任務狀態更新段之 `try` 內
-- 前置註記(R-11 1):`setPending` 內 `set` 1 站,由新增與變更階段於使用端函數之前呼叫 2 站,各在自己之 `try` 內,失敗者該項列 `failed` 而不呼叫使用端函數
-- 補掃:`get` 2 站、`remove` 1 站、`set` 1 站(還原),皆在逐 tag 之 `try` 內
-- 刪除階段之殘留 tag 判定(R-11 3):完整任務 `get` 1 站,在任務狀態更新段之 `try` 內,讀取失敗者該項列 `failed`
-- 取消待刪(R-11 4):`readKp` 2 站(先觸發任務後完整任務,在同一 `try` 內:觸發任務讀不到者不處理,完整任務讀不到者視同不在),不記錄
-- 收斂步驟(R-11 4):`readKp` 2 站(兩紀錄各 1),讀取失敗者整步不執行且不記錄(該輪其後之補掃或逐項處理會讀該紀錄者,由該處記 error;沒有待處理之項目,或唯一之待刪項目於該輪再現而其 tag 已先刪除者,該輪沒有任何 error,紀錄恢復可讀之次輪即收斂);`set` 3 站(完整任務不在者 1、觸發任務 1、改寫註記 1)、`remove` 3 站(啟用防抖時完整任務 1,未啟用時觸發任務與完整任務各 1),在逐主鍵之 `try` 內,失敗者記 error
-- 同檔註解內之 `otkSrc.set(name, rModify.hash)`(已停用之變更 tag):不計站
-- 盤點於 2026-12-24 實跑(`genTaskCp\(|fsTaskCp\(|(otkActualSrc|otkSrc)\.(get|set|remove|readKp)\(`):`genTaskCp(` 2、`fsTaskCp(` 1、`remove` 7(收斂步驟 3＋刪除階段 3＋補掃 1)、`set` 9(前置註記 1＋收斂步驟 3＋新增與變更各 2＋補掃還原 1;命中另有 1 列為行首 `//` 之註解,不計)、`get` 3(補掃 2＋刪除階段 1)、`readKp` 4(取消待刪 2＋收斂步驟 2)
-- 工作資料夾之重疊(Grep `chkFolders\(|fsIsPathOverlap\(` 於 `src/`):`chkFolders(` 呼叫 2 站(建立資料夾之前、之後)、`fsIsPathOverlap(` 1 站(在 `chkFolders` 內;另 `import` 1、JSDoc 1);2026-12-24 實跑
-- 時刻與本輪寫入者(Grep `timeRound|keysTagRound` 於 `src/`):`timeRound` 定義 1、設值 1(`coreDetect`)、讀取 1(補掃);`keysTagRound` 定義 1、登記 1(`addTagRemove`,刪除階段與收斂步驟皆經它)、讀取 1(補掃);另註解 2 列
-
-**判準**:`test/unit-taskRecord.test.mjs`、`test/unit-itemFail.test.mjs`、`test/unit-retakeOrder.test.mjs`、`test/unit-folderSeparate.test.mjs`(17 案)全綠;植入「拿掉建立資料夾之前或之後任一次重疊判定／只比路徑文字／未啟用防抖者亦納入 `fdTagRemove`、啟用者不納入／判不出者不拒絕或於第一次即拒絕／拋出原錯誤／訊息帶路徑／補掃改與主階段並行或加等待／到期改以補掃當下之時間判定／不略過本輪寫入之 tag／登記之主鍵不取字串形式／拿掉 `otkSrc` 為 `null` 之檢查／`end` 先於補掃發出／建立移回 `coreDetect`／直接拋原錯誤／不設 `code`／吞掉建立之拋錯／補掃順序改回先刪 tag／不還原觸發任務／吞掉刪除或還原之錯誤／還原寫錯值」皆須轉紅.
-
-**測試對照**:`test/unit-taskRecord.test.mjs`——兩紀錄資料夾 × 位置為檔案、`fpHash.json` 為資料夾、上層為檔案(`code`)、含 NUL(訊息依 R-10);建構錯誤先後;補掃之讀取失敗(兩紀錄)、移除寫入失敗、刪除 tag 失敗與還原、還原亦失敗.`test/unit-itemFail.test.mjs`——三階段 × 兩紀錄 × 讀取、解析、寫入失敗(18 案).`test/unit-retakeOrder.test.mjs`——單輪耗時、主階段快慢 × 主鍵再現與否、未取得最新數據之五種情形(不釋放,其後取得數據之輪才釋放)、建立紀錄前即失敗、主階段長於容許時間(本輪不釋放,下一輪仍缺漏才釋放,再現即取消)、前一輪之 tag 遇緩慢後失敗之 `funGetNew`、於主階段執行期間才到期、容許時間 1 與 500 毫秒而本輪起始於某秒之末(刪除階段、收斂步驟、數字主鍵)、輪內系統時間被往回調整、時間欄位.`test/unit-folderSeparate.test.mjs`——三對資料夾 × 相同與兩方向之包含(尚不存在與已存在)、不同寫法、只差大小寫、目錄連結(含其下尚不存在之子夾)、建立後才為同一處、未啟用防抖、實際位置讀不到、選項無效與懸空連結之訊息先後、互相獨立者照常.
-
 ## R-11 任務狀態之順序與復原
 
 **用語**:tag(`fdTagRemove/<主鍵>`)＝T,完整任務紀錄(`fdTaskCpActualSrc`)＝A,觸發任務紀錄(`fdTaskCpSrc`)＝S;狀態以 `TAS` 三碼記(1 有、0 無;A 另有 `p`,為註記值),例 `101`＝有 tag、無完整任務、有觸發任務.未啟用刪除防抖(`timeToleranceRemove` 為 0)者 T 恆為 0.
 
 **規則**
+0. **啟用刪除防抖而主鍵不可作為 tag 檔名者**(R-09 2),下列各條與規則 5 之表皆依「未啟用刪除防抖」處理,移除觸發任務時另發不等待之 `warn`.
 1. **前置註記**:呼叫 `funAdd`、`funModify` 之前先把該項之 A 寫為固定註記值(`hashPending`,模組層常數,值為 `(pending)`),不論是否啟用刪除防抖.
    - 使用端既有數據之改變先於紀錄之更新,其間任一次寫檔失敗或行程中止,其後各輪比對不出差異;註記即據以分辨「尚未完成」與「啟用本套件之前即有之既有數據」之痕跡.
    - 註記值須含不屬於 base64 之字元,不可能與任一筆之 hash(`str2b64`)相同;只寫於 A,**不得出現於 S**(觸發端監看 S).
    - 寫不出(讀取、解析、寫入失敗)者該項列 `failed`(`failed to update task state`),**不呼叫使用端函數**;下輪仍比對出差異而重試.
-   - 啟用刪除防抖而主鍵不可作為 tag 檔名者,新增階段不寫註記(該項不更新任務狀態,R-09).
    - 註記之寫入與改寫不另發事件.
 2. **新增與變更階段順序**:使用端函數成功後**先寫 S、後寫 A**(改寫註記),其後才釋放所餘之 tag;主鍵取呼叫使用端函數之前之值.其間失敗或中止者註記仍在,由收斂步驟補齊.使用端函數失敗者不更新任何紀錄(A 為註記值).
 3. **刪除階段順序**:
@@ -66,7 +31,7 @@
    - **主鍵不在兩份數據**:註記視同 A 仍在.啟用刪除防抖:S 在者先寫 tag(A 仍在者其 tag 為前次殘留,以現在時間重寫),成功後才移除 A;A 已不在而 tag 在者為待刪中,不重寫;S 不在者只移除 A.未啟用:先移除 S、後移除 A.因此一組紀錄資料夾只能供一個數據來源使用(JSDoc 與 README 須載明;`fdTagRemove` 亦然,R-13 5);三個工作資料夾須互相獨立(R-08 6).
    - **主鍵只在其一**:略過,由新增、刪除階段處理.
    - **不執行之輪**:取最新或既有數據失敗、回傳非陣列、比對拋錯(列無主鍵、主鍵重複等)、`no data`、任一紀錄讀不到,或啟用刪除防抖而 tag 資料夾無法列舉.後兩者於此不記錄(同一故障由補掃與逐項處理階段記錄).取消待刪不受此限,只依其自身之條件.
-   - 啟用刪除防抖時,主鍵不可作為 tag 檔名者略過,惟 A 為註記而主鍵同時在兩份數據者(變更階段所留)照常補齊;須寫 tag 而同位置為只差大小寫之他鍵 tag 或他來源之 tag 者略過(R-09 8、R-13 5);tag 之狀態讀不到者記 error 而不處理(R-14).不在兩份數據且兩紀錄皆無者(只有 tag 資料夾內之項目)無處置,不查詢檔案,其釋放由補掃判定.
+   - 啟用刪除防抖時,須寫 tag 而同位置為只差大小寫之他鍵 tag 或他來源之 tag 者略過(R-09 8、R-13 5);tag 之狀態讀不到者記 error 而不處理(R-14).不在兩份數據且兩紀錄皆無者(只有 tag 資料夾內之項目)無處置,不查詢檔案,其釋放由補掃判定.
    - 事件為 `{ event: eventNameProcRetakeRemove, <主鍵>, from: 'debounce', msg }`(未啟用刪除防抖者相同),`msg` 為 `restore-record`(只改寫註記而 S 未變者不發)、`release-tag`(其後無 `done`,與補掃之釋放可分辨)、`add-tag`、`remove-record`(移除紀錄而未寫 tag).單一主鍵失敗記 `proc-coreRetake` 之 `error`(含主鍵),續下一個,下輪再試;步驟本身之非預期錯誤記同事件而無主鍵.
    - 成本:兩紀錄各讀 1 次(啟用刪除防抖者另由取消待刪各讀 1 次)、tag 資料夾列舉 1 次(與刪除階段共用;未啟用刪除防抖者不讀取 tag 資料夾),不隨項目數增加;已相符之主鍵不查檔案、不寫檔.
 5. **狀態與處置表**(格內為第 1 輪之處置與其後之狀態;「重算」為由既有數據計算後先寫 S 後寫 A).
@@ -111,9 +76,9 @@
 
 **why**:只憑數據比對與兩紀錄之有無,「使用端函數已成功而第 1 個紀錄未寫入」與「啟用之前即有之既有數據」無從分辨,觸發端永遠收不到該筆;未啟用刪除防抖而無收斂步驟者,新增、變更、刪除各於一次寫檔失敗後永久遺漏(實測).修前先移除完整任務、後寫 tag:寫 tag 失敗(磁碟滿、占用)或其間中途結束時為 `001`,使用端既有數據已無該筆,下輪比對不到差異,補掃只掃 tag 故永不處理(實測).沿用殘留之 tag(`111`)者,其時間早已超過容許時間,該項真正缺漏之當輪或下一輪即釋放,防抖形同未啟用(實測).待刪中之項目再現而先補寫後刪 tag 者,補寫失敗之次輪該項真正缺漏時,依舊 tag 之時間當輪即釋放(實測).刪除 tag 若等到比對成功之後,既有數據取得失敗或被拒收之輪仍留著舊 tag,次輪真正缺漏即當輪釋放(實測).啟用前之既有數據其變更未成功而照補者,觸發端收到舊內容之新增,`funModify` 恢復後又收到一次變更(實測).
 
-**站點全集**(盤點指令:Grep `addTagRemove\(|releaseTagRemove\(|releaseReturned|convergeState|getTagState\(|otkActualSrc\.remove\(|keysNew|keysData|keysReleased|setPending\(|hashPending` 於 `src/WDataScheduler.mjs`;2026-12-28 實跑)
+**站點全集**(盤點指令:Grep `addTagRemove\(|releaseTagRemove\(|releaseReturned|convergeState|getTagState\(|otkActualSrc\.remove\(|keysNew|keysData|keysReleased|setPending\(|hashPending` 於 `src/WDataScheduler.mjs`;2026-12-30 實跑)
 - `hashPending` 定義 1、寫入 1(`setPending`)、判定 1(收斂步驟);`setPending(` 呼叫 2 站(新增、變更階段)
-- `addTagRemove(` 2 站(收斂步驟、刪除階段〔新建與殘留之重寫共用〕);`releaseTagRemove(` 5 站(取消待刪、收斂步驟補齊紀錄後、刪除階段回復、新增階段、補掃);`otkActualSrc.remove(` 4 站(收斂步驟之啟用與未啟用防抖各 1、刪除階段之啟用與未啟用防抖各 1);`releaseReturned` 定義 1、呼叫 1(主階段,`funGetNew` 階段無誤之後、`funGetCurrent` 之前);`convergeState` 定義 1、呼叫 1(主階段,比對成功之後);tag 狀態之判定見 R-09
+- `addTagRemove(` 2 站(收斂步驟、刪除階段〔新建與殘留之重寫共用〕);`releaseTagRemove(` 3 站(取消待刪、刪除階段回復、`releaseTagReport` 內)、`releaseTagReport(` 3 站(收斂步驟補齊紀錄後、新增階段、補掃;R-04 4);`otkActualSrc.remove(` 4 站(收斂步驟之啟用與未啟用防抖各 1、刪除階段之啟用與未啟用防抖各 1);`releaseReturned` 定義 1、呼叫 1(主階段,`funGetNew` 階段無誤之後、`funGetCurrent` 之前);`convergeState` 定義 1、呼叫 1(主階段,比對成功之後);tag 狀態之判定見 R-09
 - `keysNew` 定義 1(初值 `null`)、設值 1(`funGetNew` 之後)、改回 `null` 1(比對拋錯)、讀取 2(取消待刪、補掃);`keysData` 定義 1、設值 1、收斂步驟內讀取 1、補掃讀取 1;`keysReleased` 定義 1、登記 1(取消待刪)、取出 3(收斂步驟、新增階段、補掃開始時)
 
 **判準**:`test/unit-converge.test.mjs`(234 案)、`test/unit-stateSearch.test.mjs`(7 案)、`test/unit-pending.test.mjs`(38 案)、`test/unit-returned.test.mjs`(13 案)、`test/unit-tagOrder.test.mjs`(72 案)、`test/unit-leftTag.test.mjs`(12 案)、`test/unit-tagRecover.test.mjs`(6 案)全綠;植入「新增或變更階段不寫註記／註記寫不出仍呼叫使用端函數／成功後先寫 A 後寫 S／以函數改動後之主鍵寫紀錄／註記視同 hash、由最新數據重算、先改寫 A 後寫 S、不改寫、視同無 A／A 不在者先寫 S／只改寫註記亦發事件／收斂步驟只於啟用防抖時執行／未啟用防抖者先移除 A 後移除 S、仍列舉 tag 資料夾／待刪中再現不刪 tag、等到比對成功後才刪、A 讀不到即不刪、不查 S 或 A 之有無、主鍵重複者仍刪、刪除失敗即不續行或不再試、刪除後不發或重複發事件／註記而無 S 與 tag 且內容不同者照補、內容相同者亦不補、有 S 或 tag 者亦不補／未取得最新數據者仍釋放／寫 tag 與移除完整任務次序互換(刪除階段、收斂步驟)／殘留之 tag 不重寫／待刪中者亦重寫／重寫晚於移除完整任務／吞掉重寫之失敗或完整任務之讀取失敗／重寫時不發 `add-tag`／回復不判 `b`／回復後吞掉錯誤／收斂步驟不補任一紀錄、不釋放 tag、由數據重算、取錯數據、不處理兩值不同者／兩紀錄與 tag 皆無者亦補寫／只在其一者亦處理／只在無差異時執行／移到比對之前／觸發任務不在者亦寫 tag／覆寫他鍵或他來源之 tag／單筆失敗即中止其餘或不記錄／紀錄讀不到時重複記錄／每一主鍵各列舉一次／穩態逐一查檔案」皆須轉紅.

@@ -11,7 +11,7 @@ import { withFsFail } from './tools/mockEnv.mjs'
 //  P1. 啟用刪除防抖時, 呼叫funRemove之前先判定: tag資料夾無法列舉或已消失(不論該主鍵有無tag), 或同位置有只差大小寫之他鍵tag者, 該項失敗且不呼叫funRemove, 任務狀態與tag不變; 原因排除後下輪即成功
 //  P1之1. 該判定之列舉每輪只做1次, 各主鍵共用其結果(已有tag者亦同; 其後由本輪寫入或刪除tag者同步更新, 不重新列舉), 補掃另列舉1次; 列舉失敗時該輪各刪除項皆失敗, 下輪重試
 //  P2. funRemove之後再判定一次: 執行期間才出現之他鍵tag不得覆寫, 該項失敗
-//  P3. 主鍵值不可作為tag檔名者funRemove照常呼叫, 該項失敗
+//  P3. 主鍵值不可作為tag檔名者不使用tag, 不判定而照常呼叫funRemove, 該項成功(處置見unit-noWait)
 //  P4. 未啟用刪除防抖時不判定
 //  P5. 主鍵值為數字者以其字串形式比對檔名, 行為與字串主鍵相同
 describe('delPrecheck', function() {
@@ -291,25 +291,21 @@ describe('delPrecheck', function() {
     })
 
     //P3
-    it('主鍵值不可作為tag檔名(a/b): funRemove仍呼叫1次, 該項失敗', async function() {
+    it('主鍵值不可作為tag檔名(a/b): 不判定tag狀態, funRemove呼叫1次而該項成功, 不寫tag', async function() {
         let fd = newCase('badName')
         w.fsCreateFolder(dirsOf(fd).fdTagRemove)
         let o = await del(fd, 'a/b')
-        assert.strict.deepEqual(o.called, ['a/b'])
-        assert.strict.deepEqual(o.failed, [`remove:a/b:${msgState}`])
-        assert.strict.deepEqual(o.r.msLog.error, [{ event: evRemove, id: 'a/b', msg: 'invalid key value for tag file' }])
+        assert.strict.deepEqual([o.called, o.success.remove, o.failed], [['a/b'], ['a/b'], []])
+        assert.strict.deepEqual(o.r.msLog.error, [])
         assert.strict.deepEqual(lsTag(fd), [])
-        //從未寫入紀錄之主鍵不受tag資料夾能否列舉影響
+        //不使用tag之主鍵不受tag資料夾能否列舉影響
         let err = Object.assign(new Error('EIO: mock'), { code: 'EIO' })
         let o2 = await withFsFail('readdirSync', dirsOf(fd).fdTagRemove, err, () => del(fd, 'a/b'))
-        assert.strict.deepEqual(o2.called, ['a/b'])
-        assert.strict.deepEqual(o2.r.msLog.error, [
-            { event: evRemove, id: 'a/b', msg: 'invalid key value for tag file' },
-            { event: 'proc-coreRetake', code: 'EIO', msg: 'failed to read tag folder' },
-        ])
+        assert.strict.deepEqual([o2.called, o2.success.remove, o2.failed], [['a/b'], ['a/b'], []])
+        assert.strict.deepEqual(o2.r.msLog.error, [{ event: 'proc-coreRetake', code: 'EIO', msg: 'failed to read tag folder' }])
     })
 
-    it('組得之tag路徑不在tag資料夾內(tag資料夾為磁碟機相對路徑): funRemove仍呼叫1次, 該項失敗', async function() {
+    it('組得之tag路徑不在tag資料夾內(tag資料夾為磁碟機相對路徑): 同不可作為tag檔名者, funRemove呼叫1次而該項成功', async function() {
         if (process.platform !== 'win32') {
             this.skip()
         }
@@ -325,9 +321,8 @@ describe('delPrecheck', function() {
         process.chdir(`${fd}/tagRemove`)
         try {
             let o = await del(fd, 'Windows', { fdTagRemove: drive })
-            assert.strict.deepEqual(o.called, ['Windows'])
-            assert.strict.deepEqual(o.failed, [`remove:Windows:${msgState}`])
-            assert.strict.equal(o.r.msLog.error.find((v) => v.id === 'Windows').msg, 'invalid key value for tag file')
+            assert.strict.deepEqual([o.called, o.success.remove, o.failed], [['Windows'], ['Windows'], []])
+            assert.strict.deepEqual(o.r.msLog.error.filter((v) => v.id === 'Windows'), [])
         }
         finally {
             process.chdir(cwdOri)

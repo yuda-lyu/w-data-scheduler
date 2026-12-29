@@ -8,7 +8,7 @@ import { tagOld, timeToleranceCell } from './tools/tagCell.mjs'
 //規格對應(R-05 5, 事件與紀錄內主鍵值所在之欄位):
 //  K1. 一般之keyId: 主鍵值在以keyId為名之欄位
 //  K2. keyId為'type'、'event'、'msg'、'from'者(帶主鍵之事件之固定欄位): 主鍵值改放欄位id, 事件之固定欄位維持原義, 事件序列與以'id'為主鍵者逐筆相同
-//  K3. keyId為'code'者: 主鍵值在欄位code, 不帶錯誤代碼(見unit-errCode)
+//  K3. keyId為'code'、'httpStatus'者: 主鍵值在該欄位, 不被錯誤之同名欄位覆蓋, 另一欄位照帶(見unit-errCode)
 describe('keyField', function() {
 
     this.timeout(60000)
@@ -95,7 +95,7 @@ describe('keyField', function() {
     }
 
     //K1, K3
-    for (let keyId of ['sn', 'name', 'num', 'items', 'code']) {
+    for (let keyId of ['sn', 'name', 'num', 'items', 'code', 'httpStatus']) {
         it(`keyId為'${keyId}': 主鍵值在欄位${keyId}, 不另帶欄位id`, async function() {
             let base = await getBase()
             let r = await run(keyId)

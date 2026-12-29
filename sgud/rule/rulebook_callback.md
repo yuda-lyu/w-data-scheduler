@@ -11,24 +11,26 @@
 2. 輸出至 console 之錯誤值一律 `console.log(maskDiagErr(err))`:無應處理者原物件輸出,有者(含憑證,或含無法檢查之內容)輸出保型副本.**不得**以 `maskDiagText(err)` 處理物件(非字串原樣回傳,等於未遮).
 3. 本套件自組之固定訊息(結果 `failed[].msg`、取消訊息、`srLog.<level> failed`)不經遮罩,亦不內插外來值.
 4. 事件名與欄位不因遮罩改變;不另寫遮罩實作,不加本套件秘密清單(本套件無帳密類選項).
-5. **`code`**(`getCodeField(err)`):錯誤自己之 `code` 為非空字串者,事件與紀錄另帶 `code`(經 `maskDiagText`);數字、空字串、未給、讀取拋錯者無此鍵,事件照常發出.不自 `cause` 取、不轉換數字代碼.事件之欄位已有 `code` 者(`opt.keyId` 為 `'code'`)保留主鍵值.`opt.keyId` 為 `'type'`、`'event'`、`'msg'`、`'from'` 者**固定欄位優先**:主鍵值改置於 `id`(`keyField`,同 `failed` 各項),事件與 `srLog` 紀錄相同;其他名稱者欄位即 `opt.keyId`.
-   - 各事件之固定欄位:`type`(只在 `change` 事件)、`event`、`msg`;依事件另有 `from`、`code`、`num`、`numRemove`、`numAdd`、`numModify`、`numSame`、`numFail`、`items`、`timeRunStart`、`timeRunEnd`、`timeRunSpent`.帶主鍵之事件只有 `type`、`event`、`msg`、`from`、`code`,故只此五名須處置;帶主鍵之事件新增固定欄位時,須同時加入 `keyField` 之名單與 README.`failed` 各項、warn 之 `items` 與 `end` 之結果不帶 `code`.
+5. **`code` 與 `httpStatus`**(`getErrFields(err)`):錯誤自己之 `code` 為非空字串者,事件與紀錄另帶 `code`(經 `maskDiagText`);數字、空字串、未給、讀取拋錯者無此鍵.錯誤自己之 `httpStatus` 為有限整數(`Number.isInteger`)者另帶 `httpStatus`(下載類套件以之記 HTTP 狀態碼,使用端據以分辨如 401 與 503);字串、小數、`NaN`、未給、讀取拋錯者無此鍵.兩者各自判定,一者讀取拋錯不影響另一者,事件照常發出;不自 `cause` 取、不轉型.事件之欄位已有同名者(`opt.keyId` 為 `'code'` 或 `'httpStatus'`)保留主鍵值.`opt.keyId` 為 `'type'`、`'event'`、`'msg'`、`'from'` 者**固定欄位優先**:主鍵值改置於 `id`(`keyField`,同 `failed` 各項),事件與 `srLog` 紀錄相同;其他名稱者欄位即 `opt.keyId`.
+   - 各事件之固定欄位:`type`(只在 `change` 事件)、`event`、`msg`;依事件另有 `from`、`code`、`httpStatus`、`num`、`numRemove`、`numAdd`、`numModify`、`numSame`、`numFail`、`items`、`timeRunStart`、`timeRunEnd`、`timeRunSpent`.帶主鍵之事件只有 `type`、`event`、`msg`、`from`、`code`、`httpStatus`,故只此六名須處置(後二者以主鍵值為先);帶主鍵之事件新增固定欄位時,須同時加入 `keyField` 之名單與 README.`failed` 各項、warn 之 `items` 與 `end` 之結果不帶 `code` 與 `httpStatus`.
 6. 保留原錯誤類別只及使用端函數所拋之錯誤;檔案操作之失敗由 `chkFsResult` 另造固定訊息之一般 `Error`(只留 `code`),原錯誤與其訊息不輸出.
+   - **某筆數據無法轉為 JSON**(含 `BigInt`、循環參照、巢狀過深、其 `toJSON` 拋錯)者改拋固定訊息 `a row of <funGetNew 或 funGetCurrent> can not be converted to JSON`(`genErrRow`,只留 `code` 與 `httpStatus`):原訊息可含欄位名或使用端之文字.比對時失敗者整輪取消(不得只略過該筆而使使用端以為已同步),error 事件帶主鍵(`getBadRow`:以比對函數比對該筆與其自身,依既有數據之順序找第 1 筆,同一主鍵先既有後最新;找不到者照報原錯誤而不帶主鍵);計算雜湊時失敗者(`getHash`,新增、變更階段與收斂步驟)依各處之單筆失敗處置.數據依 `JSON.stringify` 之結果比對,其視為相同者(`NaN` 與 `null` 等)由 README 與 JSDoc 載明,不另加判定.
 7. **使用端函數之回傳值**:為物件或函數且其 `then` 為函數者(`isThenable`)一律 `await`,與語言之 `await` 同一判準(原生 Promise、查詢建構物件等);reject 者處置同該函數拋錯.其餘之值(含不具 `then` 函數之函數、`then` 為一般資料之物件)即時使用,**不經 `await`**,同步回傳者其後步驟於同一段同步執行內接續,事件順序不變.讀取 `then` 拋錯者視為該函數拋錯.不以 wsemi `ispm` 判定(只認原生 Promise,以及具 `then` 而無 `subscribe` 之函數).
 
 **why**:使用端函數拋出之錯誤常帶連線字串或標頭(排程第 710 項,實測原文外洩).規則 5 之固定欄位:主鍵欄位名與之相同時,事件之種類或名稱被主鍵值取代,監聽端無法判讀(實測).規則 7:只認原生 Promise 者,回傳具 `then` 之物件未執行而該項列為成功,reject 無人知曉(實測).
 
-**站點全集**(盤點指令:Grep `reportErr\(|getCodeField\(|getErrorMessage\(|catch \(|\.catch\(|console\.log\(` 於 `src/`;2026-12-24 實跑)
-- `reportErr(` 呼叫 12 站:`failItem`(7 個逐項 catch 共用)、刪除階段移除完整任務與回復皆失敗時之原錯誤、`funAfterStart`、`funGetNew`、`funGetCurrent`、比對、收斂步驟逐筆、收斂步驟整體、`funBeforeEnd`、`coreDetect`、補掃逐 tag、補掃整體;`srLogError(` 只在 `reportErr` 內 1 處
-- `getCodeField(` 2 站、`getErrorMessage(` 2 站:`reportErr` 與 `logListenerError` 各 1
+**站點全集**(盤點指令:Grep `reportErr\(|getErrFields\(|getErrorMessage\(|catch \(|\.catch\(|console\.log\(` 於 `src/`;2026-12-30 實跑)
+- `reportErr(` 呼叫 13 站(比對 2,有無指出主鍵):`failItem`(7 個逐項 catch 共用)、刪除階段移除完整任務與回復皆失敗時之原錯誤、`funAfterStart`、`funGetNew`、`funGetCurrent`、比對、收斂步驟逐筆、收斂步驟整體、`funBeforeEnd`、`coreDetect`、補掃逐 tag、補掃整體;`srLogError(` 只在 `reportErr` 內 1 處
+- `getErrFields(` 3 站:`reportErr`、`logListenerError`、`genErrRow` 各 1;`getErrorMessage(` 2 站:`reportErr` 與 `logListenerError` 各 1
+- `JSON.stringify(` 2 站(`getHash`、寫 tag 之固定欄位);`getHash(` 3 站(收斂步驟、新增、變更階段);`genErrRow(` 2 站(`getHash`、`getBadRow`)
 - `isThenable(` 7 站(`funAfterStart`、`funGetNew`、`funGetCurrent`、`funRemove`、`funAdd`、`funModify`、`funBeforeEnd`;Grep `isThenable\(|ispm\(|= fun[A-Z]\w+\(` 於 `src/`,2026-12-28 實跑命中 14 列＝呼叫使用端函數 7＋判定 7,`ispm(` 0),即呼叫使用端函數之全部;`srLog` 各函數不等待其回傳值(R-06),監聽函數依 R-07
-- `[keyField]` 21 站(Grep `\[keyField\]|\[keyId\]:` 於 `src/`,2026-12-28 實跑命中 25 列＝21 站＋已停用之行首註解 4 列,`[keyId]:` 只在該註解),即帶主鍵之事件與紀錄之全部
-- 不輸出之 catch(不需遮):`safeCall`、`getCodeField` 之讀取保護、`isTagKey`、`warnSrLogFail` 與 `logListenerError` 內之 console 保護、`getTagFolder`(錯誤以回傳值交呼叫端)、`getKeys`、取消待刪(其後之步驟再試並記錄)、收斂步驟讀取兩紀錄(同一故障由補掃與逐項處理階段記錄)、三個階段之 `.catch(() => {})`;只轉拋之 catch:`genTaskCp`、`prepTagFolder`、`readTagNames`(改拋固定訊息)、補掃之刪 tag 失敗還原(R-04 4);`callSrLog` 之接住只輸出固定訊息
+- `[keyField]` 23 站(Grep `\[keyField\]|\[keyId\]:` 於 `src/`,2026-12-30 實跑命中 27 列＝23 站＋已停用之行首註解 4 列,`[keyId]:` 只在該註解),即帶主鍵之事件與紀錄之全部
+- 不輸出之 catch(不需遮):`safeCall`、`getErrFields` 之讀取保護、`getBadRow`(判不出者照報原錯誤)、`isTagKey`、`warnSrLogFail` 與 `logListenerError` 內之 console 保護、`getTagFolder`(錯誤以回傳值交呼叫端)、`getKeys`、取消待刪(其後之步驟再試並記錄)、收斂步驟讀取兩紀錄(同一故障由補掃與逐項處理階段記錄)、三個階段之 `.catch(() => {})`;只轉拋之 catch:`genTaskCp`、`prepTagFolder`、`readTagNames`、`getHash`(改拋固定訊息)、補掃讀取兩紀錄(以回傳值保存,逐 tag 拋出)、補掃之刪 tag 失敗還原(R-04 4);`callSrLog` 之接住只輸出固定訊息
 - 監聽函數之錯誤(R-07)由 wsemi `evEmit` 交給 `funLog` 之細節已遮憑證,`logListenerError` 直接使用,不重遮
 
-**判準**:`test/unit-maskDiag.test.mjs`、`test/unit-errCode.test.mjs`、`test/unit-keyField.test.mjs`、`test/unit-thenable.test.mjs` 全綠;拿掉 `reportErr` 之 console 或 msg 之遮罩、console 改為遮罩字串、改為 `maskDiagText(err)`、任一站不經 `reportErr`、不帶或不遮 `code`、數字代碼亦帶、覆寫主鍵值、任一站之主鍵欄位改回 `keyId`、名單少任一名、任一呼叫站改回 `ispm` 或一律 `await` 皆須轉紅.
+**判準**:`test/unit-maskDiag.test.mjs`、`test/unit-errCode.test.mjs`、`test/unit-keyField.test.mjs`、`test/unit-rowJson.test.mjs`、`test/unit-thenable.test.mjs` 全綠;拿掉 `reportErr` 之 console 或 msg 之遮罩、console 改為遮罩字串、改為 `maskDiagText(err)`、任一站不經 `reportErr`、不帶或不遮 `code`、數字代碼亦帶、不帶 `httpStatus`、非整數或字串之 `httpStatus` 亦帶、覆寫主鍵值、無法轉為 JSON 者不指出來源或主鍵或轉出原訊息、任一站之主鍵欄位改回 `keyId`、名單少任一名、任一呼叫站改回 `ispm` 或一律 `await` 皆須轉紅.
 
-**測試對照**:`test/unit-errCode.test.mjs`——12 個錯誤出口與 `listener-error` 各至少一案帶 `code`、代碼之各種值、主鍵欄位名為 `code`、結果維持四鍵;`test/unit-keyField.test.mjs`——四個固定欄位名與五個一般名稱,各跑出帶主鍵之全部事件;`test/unit-thenable.test.mjs`——七個函數 × 具 `then` 之各種物件(完成、失敗、讀取 `then` 拋錯)與同步回傳(含不具 `then` 函數之各種值)之接續;`test/unit-maskDiag.test.mjs`——使用端函數與整體之錯誤出口各一案(逐項三模式)、tag 檔讀取、解析與列舉失敗為固定訊息、無憑證時原物件輸出、附加屬性之憑證、非 Error 值;共用語料(`wsemi/src/_diagCases.mjs`,規格 D5)之 wire 案 T07、K09、R01 經逐項呼叫點重跑(R07 固定詞彙原樣由 `unit-itemFail` 之固定訊息斷言覆蓋;其餘 wire 案以已登錄秘密為前提或測本套件未用之函數,不適用).
+**測試對照**:`test/unit-errCode.test.mjs`——12 個錯誤出口與 `listener-error` 各至少一案帶 `code`、代碼之各種值、`httpStatus` 之各種值與各出口、主鍵欄位名為 `code` 或 `httpStatus`、結果維持四鍵;`test/unit-keyField.test.mjs`——四個固定欄位名與六個一般名稱,各跑出帶主鍵之全部事件;`test/unit-rowJson.test.mjs`——四種無法轉為 JSON 之內容 × 兩份數據、多筆時所指者、只在最新數據者、收斂步驟、數據不為比對所接受者;`test/unit-thenable.test.mjs`——七個函數 × 具 `then` 之各種物件(完成、失敗、讀取 `then` 拋錯)與同步回傳(含不具 `then` 函數之各種值)之接續;`test/unit-maskDiag.test.mjs`——使用端函數與整體之錯誤出口各一案(逐項三模式)、tag 檔讀取、解析與列舉失敗為固定訊息、無憑證時原物件輸出、附加屬性之憑證、非 Error 值;共用語料(`wsemi/src/_diagCases.mjs`,規格 D5)之 wire 案 T07、K09、R01 經逐項呼叫點重跑(R07 固定詞彙原樣由 `unit-itemFail` 之固定訊息斷言覆蓋;其餘 wire 案以已登錄秘密為前提或測本套件未用之函數,不適用).
 
 **依主控裁定不套**:規格 D2(預設只輸出安全摘要、`opt.logDetail`／`opt.funLog`)——本套件維持遮憑證後之原錯誤訊息(排程使用端函數之錯誤,只給摘要難以查故障);適用範圍由跨套件規格另行註明.
 
@@ -54,7 +56,7 @@
 **規則**
 1. 使用端事件一律經 `emitEv(name, msg)`(wsemi `evEmit`,`tag: 'w-data-scheduler'`、`funLog: reportListenerError`)派發;`src/` 內不直接呼叫 `ev.emit`.
 2. 監聽函數同步拋錯不中止流程、不使行程結束,其餘監聽函數照常呼叫(wsemi 1.9.110 起逐一派發);每個拋出值各通報一次.不給 `funSettle`(通知型事件).
-3. 使用端監聽回傳物件之 `error` 事件者,由 `evEmit` 交其 `{ fun: 'listener', name, msg, args }`(`msg` 為原值,屬程式化通道);否則 `logListenerError` 記 `srLog.error({ event: 'listener-error', name, msg })`(錯誤有字串代碼者另有 `code`,同 R-05 5;未提供 `error` 函數者略過),`useShowLog` 時 console 輸出 `<name> listener failed` 與錯誤;`error` 監聽函數本身拋錯或 reject 時,每個失敗之 `error` 監聽函數使原錯誤與其錯誤各記一筆(後者 `name: 'error'`;其值為 `undefined` 者只記原錯誤).末句為現況描述而非目標:不只一個失敗時原錯誤重複記錄、`undefined` 值不記,皆列 `state.md` 之已知缺口.
+3. 使用端監聽回傳物件之 `error` 事件者,由 `evEmit` 交其 `{ fun: 'listener', name, msg, args }`(`msg` 為原值,屬程式化通道);否則 `logListenerError` 記 `srLog.error({ event: 'listener-error', name, msg })`(另有 `code`、`httpStatus` 者同 R-05 5;未提供 `error` 函數者略過),`useShowLog` 時 console 輸出 `<name> listener failed` 與錯誤;`error` 監聽函數本身拋錯或 reject 時,每個失敗之 `error` 監聽函數使原錯誤與其錯誤各記一筆(後者 `name: 'error'`;其值為 `undefined` 者只記原錯誤).末句為現況描述而非目標:不只一個失敗時原錯誤重複記錄、`undefined` 值不記,皆列 `state.md` 之已知缺口.
 4. 紀錄只經 `callSrLog` 與 console(console 拋錯不外拋),**不得**再派發 `change`(拋錯之監聽函數會遞迴).
 5. 監聽函數回傳之原生 Promise 被 reject(如 `async` 監聽函數)由 `evEmit` 攔截,依 3 通報(通報於派發之後),不成未處理之 rejection;本套件不自行掛接.README 與 JSDoc 須載明.
 6. 依賴之下限為 `wsemi` 1.9.110(2、5 之行為由其提供);打包檔 `dist/` 內嵌打包當時之 wsemi,行為隨發布時重建而定.
