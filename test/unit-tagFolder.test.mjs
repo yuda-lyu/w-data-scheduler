@@ -9,7 +9,7 @@ import { withLinks } from './tools/mockEnv.mjs'
 
 //規格對應(R-10 5, 啟用刪除防抖時tag資料夾之建立):
 //  F1. 不存在(含巢狀)者建立, 既有資料夾與連到資料夾之連結直接使用, 刪除階段之tag寫於其內
-//  F2. 不可建立或不可作為資料夾使用者, 建構時即拒絕, 固定訊息'invalid fdTagRemove: can not be created or used as a folder', 不帶路徑, 有系統錯誤碼者設於code, 不呼叫任何使用端函數
+//  F2. 不可建立或不可作為資料夾使用者, 建構時即拒絕, 固定訊息'invalid fdTagRemove: can not be created or used as a folder', 不帶路徑, 有系統錯誤碼者設於code(名稱含Windows不允許之字元者未經系統即拒收, 沒有code), 不呼叫任何使用端函數
 //  F3. 未啟用刪除防抖時不建立亦不檢查tag資料夾
 //  建立時之系統錯誤(mkdirSync、statSync)由unit-optDefault之D3覆蓋
 describe('tagFolder', function() {
@@ -106,13 +106,14 @@ describe('tagFolder', function() {
         assert.strict.equal(err.code, 'ENOTDIR')
     })
 
-    it('名稱含不合法字元(Windows): 拒絕, code為ENOENT', async function() {
+    it('名稱含不合法字元(Windows): 拒絕, 錯誤沒有code, 不建立任何資料夾', async function() {
         if (process.platform !== 'win32') {
             this.skip()
         }
         let fd = newCase('badChar')
-        let err = await rejectOf(fd, `${fd}/tag<X`)
-        assert.strict.equal(err.code, 'ENOENT')
+        let err = await rejectOf(fd, `${fd}/sub/tag<X`)
+        assert.strict.equal('code' in err, false)
+        assert.strict.deepEqual(fs.readdirSync(fd), [])
     })
 
     //F3

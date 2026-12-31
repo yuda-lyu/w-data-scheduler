@@ -167,10 +167,32 @@ ev.on('end', (r) => {
 ## 已知限制
 - 內容是否相同依各筆數據之 `JSON.stringify` 結果比對(欄位順序不同視為相同):`NaN`、`Infinity`、`-Infinity` 與 `null` 視為相同,`-0` 與 `0` 相同,值為 `undefined` 者與沒有該欄位相同,`Map` 與 `Set` 之內容、函數不列入比對.須分辨者請先轉為字串等可由 JSON 表示之值
 - 各筆數據須能轉為 JSON.含 `BigInt`、循環參照、巢狀過深,或其 `toJSON` 拋錯者:該主鍵同時在兩份清單時整輪取消(不只略過該筆),`error` 事件指出是哪一份清單與主鍵;只在最新清單時於 `funAdd` 成功後該項失敗(巢狀過深者視深度可能不失敗)
+- `fdTagRemove`、`fdTaskCpActualSrc`、`fdTaskCpSrc` 為相對路徑者(含預設),以呼叫 `WDataScheduler` 當時之工作目錄為準,其後以 `process.chdir` 切換工作目錄不影響該輪
 - `fdTagRemove` 須放在保留檔名原字元之檔案系統(NTFS、ext4、APFS 皆是);主鍵只差 Unicode 正規化形式者視為不同主鍵
 - 啟用 `timeToleranceRemove` 時,`fdTagRemove` 與 `fdTaskCpActualSrc` 須在同一磁碟機或同一網路分享之下,搬移整個專案後才認得先前之刪除 tag;否則搬移後須自行刪除 `fdTagRemove` 內之舊 tag(待刪者重新起算容許時間)
 
 ## Breaking changes
+
+### Relative folders are fixed at the time of the call
+Applies to the release after 1.0.109.
+
+- **Before**: when `fdTagRemove`, `fdTaskCpActualSrc` or `fdTaskCpSrc` is a relative path (the defaults are), the records and the delete tags were read and written relative to the working directory at that moment. A `process.chdir` during a round moved them to other folders.
+- **Now**: the three folders are fixed relative to the working directory at the time `WDataScheduler` is called. On Windows, `fdTagRemove` given as a drive letter only (such as `C:`) is the current folder of that drive and can be used like any other folder; before, deletions were done there without waiting.
+- **Migration**: nothing to change, unless your code changes the working directory during a round and expects the folders in the new place. Then change it before the call, or give absolute paths.
+
+### A delete tag is only released when the file itself was deleted
+Applies to the release after 1.0.109. Only with `timeToleranceRemove > 0`.
+
+- **Before**: when a tag file disappeared just before its deletion, `release-tag` was reported (and `done` by the retake). On a file system that ignores letter case, a tag file that was renamed during the round to a key that differs only by letter case was deleted.
+- **Now**: the real name of the file is checked right before the deletion. A file that has another name is kept. In both cases, and when the name can not be read, the `warn` event with `msg: 'tag file changed or disappeared after it was checked, not released'` is reported instead of `release-tag` and `done`.
+- **Migration**: nothing to change, unless you count these events.
+
+### Temporary files left in `fdTagRemove` are not read
+Applies to the release after 1.0.109. Only with `timeToleranceRemove > 0`.
+
+- **Before**: when a process ended while it wrote a tag, a temporary file (`<key>.<pid>-<time>-<random>.tmp`) could be left in `fdTagRemove`. Its content was read in every round, and the `foreign-tag` `warn` event was reported when another source had written it.
+- **Now**: such a file is neither read, reported nor deleted, unless the task records of `fdTaskCpSrc` have a key with exactly this name.
+- **Migration**: nothing to change.
 
 ### A key that can not be a delete tag file name is removed without waiting
 Applies to the release after 1.0.108. Only with `timeToleranceRemove > 0`.

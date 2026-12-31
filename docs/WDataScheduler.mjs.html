@@ -82,6 +82,7 @@ import isFileName from 'wsemi/src/isFileName.mjs'
 import isPathInside from 'wsemi/src/isPathInside.mjs'
 import fsIsPathOverlap from 'wsemi/src/fsIsPathOverlap.mjs'
 import chkFsResult from 'wsemi/src/chkFsResult.mjs'
+import toAbsPath from './toAbsPath.mjs'
 
 
 //keysRunning, 本行程執行中各輪所用之任務紀錄資料夾(實際路徑); 供判定同一組資料夾是否已有一輪執行中
@@ -115,7 +116,7 @@ let isThenable = (v) => {
  *
  * 刪除tag之來源(timeToleranceRemove>0)：每個數據來源須各用一個fdTagRemove。所寫之tag帶有來源識別idSrc(fdTaskCpActualSrc相對於fdTagRemove之實際路徑之雜湊，不含路徑原文；兩資料夾在同一磁碟機或同一網路分享之下者，整個專案搬移後不變)，供誤共用時分辨：他來源之tag不刪除、不改寫、不於補掃釋放，由其來源自行釋放；讀到他來源之tag之輪發出1筆warn事件{ event: 'foreign-tag', msg: 'fdTagRemove has tag files of another source, use one folder for each source' }(不列主鍵)；刪除項之主鍵已有他來源之tag者於呼叫funRemove之前判定，該項失敗(error事件之msg為固定詞彙'tag file of this key belongs to another source')，每輪重試，該tag消失後即收斂。沒有idSrc之tag(舊版所寫)視為自己者。只改變其中一個資料夾之相對位置，或兩資料夾在不同磁碟機或分享而搬移任一者，先前所寫之tag成為他來源之tag，須由使用者刪除該檔(其後由下述收斂步驟以現在時間重寫)；來源停用後所留之tag亦同
  *
- * 三個工作資料夾(fdTagRemove、fdTaskCpActualSrc、fdTaskCpSrc)任兩個不得為同一處或互相包含；未啟用刪除防抖者不使用fdTagRemove，不納入。以wsemi之fsIsPathOverlap依實際位置判定：跟進連結，尚不存在者依其既存之上層，不分大小寫之檔案系統上只差大小寫者為同一處。重疊者於建立資料夾之前即reject(Error訊息為'invalid working folders: they must not be the same or contain one another')；實際位置讀不到而無從判定者亦reject(訊息為'invalid working folders: they must be paths whose real location can be read')；皆不帶路徑
+ * 三個工作資料夾(fdTagRemove、fdTaskCpActualSrc、fdTaskCpSrc)任兩個不得為同一處或互相包含；未啟用刪除防抖者不使用fdTagRemove，不納入。以wsemi之fsIsPathOverlap依實際位置判定：跟進連結，尚不存在者依其既存之上層，不分大小寫之檔案系統上只差大小寫者為同一處。重疊者於建立資料夾之前即reject(Error訊息為'invalid working folders: they must not be the same or contain one another')；實際位置讀不到而無從判定者亦reject(訊息為'invalid working folders: they must be paths whose real location can be read')；皆不帶路徑。三者為相對路徑者(含預設)，以呼叫本函數當時之工作目錄為準，其後切換工作目錄不影響該輪
  *
  * 任務狀態之前置註記：呼叫funAdd或funModify之前，先把該項之完整任務紀錄(fdTaskCpActualSrc)寫為固定註記值'(pending)'；函數成功後先寫觸發任務紀錄(fdTaskCpSrc)、後寫完整任務紀錄。註記寫不出者不呼叫該函數，該項列入failed(msg為'failed to update task state')。註記仍在者代表函數之結果尚未反映於觸發任務紀錄(函數失敗、其後寫檔失敗或行程中止)，由下述收斂步驟依既有數據補齊，故一次寫檔失敗不使觸發端漏收。註記值不出現於fdTaskCpSrc；讀取fdTaskCpActualSrc者會讀到此值。註記之寫入與改寫不另發事件
  *
@@ -295,14 +296,16 @@ let WDataScheduler = async(opt = {}) => {
     //keyField, 事件與紀錄中主鍵值所在之欄位: 一般為keyId; keyId與帶主鍵之事件之固定欄位同名者改用id(同failed各項), 使固定欄位不被主鍵值覆蓋, 主鍵值亦不被固定欄位覆蓋; keyId為'code'者不在此列, 該欄位為主鍵值而不帶錯誤代碼(見reportErr)
     let keyField = ['type', 'event', 'msg', 'from'].includes(keyId) ? 'id' : keyId
 
+    //三個工作資料夾於檢測後即轉為絕對路徑(R-10 7), 其後只用該值: 紀錄與tag於使用端函數執行之後才讀寫, 其間工作目錄可能改變
+
     //fdTagRemove, 暫存標記為刪除數據資料夾
-    let fdTagRemove = rd.strictPath('fdTagRemove', './_tagRemove', { nonBlank: true })
+    let fdTagRemove = toAbsPath(rd.strictPath('fdTagRemove', './_tagRemove', { nonBlank: true }))
 
     //fdTaskCpActualSrc, 儲存完整任務狀態資料夾
-    let fdTaskCpActualSrc = rd.strictPath('fdTaskCpActualSrc', './_taskCpActualSrc', { nonBlank: true })
+    let fdTaskCpActualSrc = toAbsPath(rd.strictPath('fdTaskCpActualSrc', './_taskCpActualSrc', { nonBlank: true }))
 
     //fdTaskCpSrc, 儲存觸發任務狀態資料夾
-    let fdTaskCpSrc = rd.strictPath('fdTaskCpSrc', './_taskCpSrc', { nonBlank: true })
+    let fdTaskCpSrc = toAbsPath(rd.strictPath('fdTaskCpSrc', './_taskCpSrc', { nonBlank: true }))
 
     //funGetNew, 必須
     let funGetNew = rd.strict('funGetNew', null, isfun, 'a function')
@@ -894,6 +897,16 @@ let WDataScheduler = async(opt = {}) => {
         return r
     }
 
+    //getRealName, 路徑fp之實際檔名(不分大小寫之檔案系統上可能與所給者只差大小寫), 取不到(已消失、權限不足等)為null
+    let getRealName = (fp) => {
+        try {
+            return path.basename(fs.realpathSync.native(fp))
+        }
+        catch (err) {
+            return null
+        }
+    }
+
     //releaseTagCore, 回傳是否有刪除tag
     let releaseTagCore = async (mode, fn) => {
 
@@ -922,11 +935,21 @@ let WDataScheduler = async(opt = {}) => {
             return false
         }
 
+        //check, 再以該路徑之實際檔名確認: 上列判定所用之檔名集合為本輪稍早列舉者, 其後該檔可能已改為只差大小寫之他鍵tag; 只查此一檔而不重新列舉, 取不到者不刪
+        if (getRealName(fp) !== String(fn)) {
+            return false
+        }
+
         //fsDeleteFileSafe, 釋放即取消待刪, 內容無法判讀之tag亦直接刪除; 占用類錯誤(Windows下被他行程開著)有界重試, 同步阻塞合計50毫秒(retries: 1)
         let r = fsDeleteFileSafe(fp, { retries: 1 })
 
         //check, 刪除失敗拋固定訊息(系統錯誤碼設於code)
         chkFsResult(r, 'failed to delete tag file')
+
+        //check, 刪除當下已不存在者未刪除任何檔
+        if (r.absent === true) {
+            return false
+        }
 
         //namesTag
         if (namesTag !== null) {
@@ -1955,6 +1978,11 @@ let WDataScheduler = async(opt = {}) => {
                 return
             }
 
+            //check, 原子寫入tag時行程中止所殘留之暫存檔不是tag, 於讀取內容之前即略過(不警告、不報錯、不刪除): 其內容可能完整且為他來源所寫; 觸發任務紀錄內有該主鍵者為檔名恰符合此樣式之合法主鍵, 其tag照常處理
+            if (reTmpTagName.test(name) &amp;&amp; !isestr(get(getRecords(), ['kpTrigger', name]))) {
+                return
+            }
+
             try {
 
                 //checkTagRemove
@@ -1972,7 +2000,7 @@ let WDataScheduler = async(opt = {}) => {
                 let hashSrc = kpTrigger[name]
                 let b3 = isestr(hashSrc) //name對應v[keyId], 執行偵測觸發任務內仍存在v[keyId]
                 let b4 = keysNew !== null &amp;&amp; !keysNew.has(name) //本輪最新數據內無該主鍵
-                let b5 = keysData !== null &amp;&amp; !keysData.has(name) &amp;&amp; !reTmpTagName.test(name) //觸發任務已不在者(如行程於移除觸發任務後刪除tag前結束), 須確知兩份數據皆無該主鍵才刪除其tag; 原子寫入所殘留之暫存檔不刪除
+                let b5 = keysData !== null &amp;&amp; !keysData.has(name) //觸發任務已不在者(如行程於移除觸發任務後刪除tag前結束), 須確知兩份數據皆無該主鍵才刪除其tag
                 let b = b1 &amp;&amp; b2 &amp;&amp; b4 &amp;&amp; (b3 || b5) //因可能有非預期中斷與重啟問題, 故須同時檢測
                 // console.log('b1', b1, 'b2', b2, 'b3', b3, 'b4', b4, 'b5', b5, 'b', b)
 
@@ -2012,7 +2040,7 @@ let WDataScheduler = async(opt = {}) => {
 
             }
             catch (err) {
-                //原子寫入tag時行程中止所殘留之暫存檔(檔名為「主鍵.行程pid-時間戳-隨機碼.tmp」)不是tag, 其內容常不完整, 不得每輪報錯; 檔名吻合者之處理失敗略過不記(合法之tag內容必可判讀, 故吻合此檔名之合法主鍵其tag仍照常處理, 僅其tag本身損毀時不報錯)
+                //檔名符合暫存檔樣式之合法主鍵, 其tag無法判讀時與殘留之暫存檔無法區分, 略過不記
                 if (reTmpTagName.test(name)) {
                     return
                 }
@@ -2081,7 +2109,7 @@ export default WDataScheduler
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 30 2026 02:11:28 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Fri Jan 01 2027 04:56:23 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

@@ -1,11 +1,11 @@
 # 狀態(state)
 
 > 現況:當前已開發功能之最新狀態.只記現況,不寫過程(過程見 `sgud/exp/experience.md`).藍圖見 `sgud/rule/rulebook.md`.
-> 更新:2026-12-30.
+> 更新:2027-01-01.
 
 ## 基本資料
 - 入口:`src/WDataScheduler.mjs`(`WDataScheduler(opt)`,回傳事件物件);發布檔 `dist/`、文件 `docs/` 於發布時自動產製,不手改.`dist/` 內嵌打包當時之 wsemi.
-- `package.json` 版本 1.0.108;依賴 `wsemi ^1.9.129`(已裝 1.9.129).下列標「晚於 <版號>」者為該版之後之行為,README〈Breaking changes〉已載.
+- `package.json` 版本 1.0.109;依賴 `wsemi ^1.9.135`(已裝 1.9.135).下列標「晚於 <版號>」者為該版之後之行為,README〈Breaking changes〉已載.
 - 測試:`npm test`(mocha,`test/*.test.mjs`);`unit-once`(1)、`unit-srLog`(16)、`unit-timer`(1)、`unit-funGetReturn`(17)、`unit-retakeLevel`(2)、`unit-itemFail`(62)、`unit-retakeBadTag`(6)、`unit-releaseTag`(9)、`unit-maskDiag`(18)、`unit-srLogFail`(21)、`unit-listenerFail`(21)、`unit-taskRecord`(14)、`unit-tagName`(14)、`unit-optRead`(175)、`unit-optDefault`(7)、`unit-tagOrder`(72)、`unit-tagRecover`(6)、`unit-delStage`(5)、`unit-tagAtomic`(9)、`unit-tagCase`(8)、`unit-retakeOrder`(22)、`unit-tagRead`(9)、`unit-tagLink`(5)、`unit-tagFolder`(7)、`unit-delPrecheck`(18)、`unit-leftTag`(12)、`unit-errCode`(52)、`unit-consoleFail`(10)、`unit-overlap`(12)、`unit-converge`(232)、`unit-pending`(38)、`unit-stateSearch`(7)、`unit-returned`(13)、`unit-folderSeparate`(17)、`unit-tagState`(33)、`unit-example`(5)、`unit-keyField`(11)、`unit-tagSource`(17)、`unit-thenable`(54)、`unit-noWait`(18)、`unit-tagReplaced`(9)、`unit-retakeRead`(5)、`unit-rowJson`(16),共 1106 案(43 檔);輔助工具 `test/tools/`(`runScheduler.mjs`、`mockEnv.mjs`〔暫換時鐘、`fs` 方法、console 與建立連結〕、`faultChild.mjs`、`runFaultChild.mjs`、`exitChild.mjs`〔於寫入兩紀錄後刪除 tag 前結束行程〕、`abortChild.mjs`〔於第 n 個寫檔點前結束行程〕、`tagCell.mjs`、`world.mjs`〔使用端數據、固定時刻之各輪、寫檔點失敗與中止〕、`memFs.mjs`〔指定資料夾之檔案操作改由記憶體承接〕、`searchStates.mjs`〔任務狀態之廣度優先搜尋〕);最近一次全綠見下〈驗證〉.
 - 慢案:`unit-timer`(約 21 秒,固定時程)、`unit-listenerFail`(約 13 秒)、`unit-srLogFail`(約 11 秒);`unit-converge` 與 `unit-stateSearch`(各數千至數萬輪,多數以記憶體檔案系統執行,各約 1 至 3 分鐘,主機忙碌時更久);`unit-tagState`(約 20 秒,逐一令第 k 次取狀態失敗);其餘各檔皆數秒內.`unit-tagOrder` 之 56 格任務狀態表於補掃不再等待後,整檔由約 3.7 分鐘降為約 4 秒,不必再分段.
 
@@ -20,7 +20,7 @@
 | 數據依 `JSON.stringify` 之結果比對(README〈已知限制〉載明視為相同者);無法轉為 JSON 之筆使整輪取消或該項失敗,`error` 事件以固定訊息指出是哪一份數據與主鍵,不帶該筆之內容(晚於 1.0.108) | 已做 | R-05 6 | `unit-rowJson`、`unit-itemFail` |
 | 使用端函數之回傳值具 `then` 函數者一律等待,其餘即時使用(晚於 1.0.107) | 已做 | R-05 7 | `unit-thenable` |
 | 事件之固定欄位不被主鍵值覆蓋:`keyId` 為 `type`、`event`、`msg`、`from` 者主鍵值在 `id`(晚於 1.0.107) | 已做 | R-05 5 | `unit-keyField` |
-| 刪除 tag:補掃單一 tag 失敗(含時間缺漏或無效)不中止其餘、保留並記 `proc-coreRetake` error 事件;新增路徑釋放時不以內容可讀為條件,以 `fsDeleteFileSafe(fp, { retries: 1 })` 刪除並檢查結果(晚於 1.0.103);判定後該 tag 已改變或消失而未刪除者發 `warn`,不發 `release-tag` 與 `done`(晚於 1.0.108) | 已做 | R-04 | `unit-retakeBadTag`、`unit-releaseTag`、`unit-tagAtomic`、`unit-tagReplaced` |
+| 刪除 tag:補掃單一 tag 失敗(含時間缺漏或無效)不中止其餘、保留並記 `proc-coreRetake` error 事件;新增路徑釋放時不以內容可讀為條件,以 `fsDeleteFileSafe(fp, { retries: 1 })` 刪除並檢查結果(晚於 1.0.103);判定後該 tag 已改變或消失而未刪除者發 `warn`,不發 `release-tag` 與 `done`(晚於 1.0.108);刪除當下已不存在者同,刪除前另以該檔之實際檔名確認(晚於 1.0.109) | 已做 | R-04 | `unit-retakeBadTag`、`unit-releaseTag`、`unit-tagAtomic`、`unit-tagReplaced` |
 | tag 以 `fsReadJson` 讀取(可帶 1 個 BOM),讀取與解析失敗為固定訊息(不帶內容與路徑)(晚於 1.0.104) | 已做 | R-04 | `unit-tagRead`、`unit-retakeBadTag` |
 | `error` 事件 `msg` 與 console 之錯誤值遮憑證(wsemi `maskDiagText`／`maskDiagErr`)(2026-11-29) | 已做 | R-05 | `unit-maskDiag` |
 | 錯誤經單一出口 `reportErr`,事件與紀錄於錯誤帶字串代碼時另有 `code`(晚於 1.0.104),帶整數 `httpStatus` 時另有 `httpStatus`(晚於 1.0.108) | 已做 | R-05、R-07 | `unit-errCode`、`unit-keyField` |
@@ -42,7 +42,8 @@
 | 收斂步驟:每輪於比對成功後、逐項處理前一次,使任務狀態與兩份數據相符,不論是否啟用刪除防抖——主鍵在兩份者補寫缺漏之紀錄(註記由既有數據重算;為註記而無觸發任務與 tag 且內容不同者不補寫,交變更階段,使啟用前之既有數據不因 `funModify` 失敗而被送成新增)後釋放 tag;皆不在者啟用防抖時先寫 tag 後移除完整任務,未啟用時先移除觸發任務後移除完整任務;不呼叫使用端函數(晚於 1.0.104) | 已做(限制見〈已知缺口〉) | R-11 4～7 | `unit-converge`、`unit-stateSearch`、`unit-pending`、`unit-tagOrder`、`unit-tagRecover`、`unit-leftTag` |
 | 補掃不移除本輪最新數據仍有之項目之觸發任務;未取得最新數據(含比對不接受)之輪不釋放任何待刪項目;觸發任務已不在之 tag 到期後刪除(晚於 1.0.104) | 已做 | R-04 8 | `unit-converge`、`unit-retakeOrder` |
 | 未啟用刪除防抖時,刪除階段先移除觸發任務、後移除完整任務(晚於 1.0.104) | 已做 | R-11 3 | `unit-delStage`、`unit-converge` |
-| tag 以 `fsWriteTextAtomic` 原子寫入,殘留暫存檔不使補掃逐輪回報(晚於 1.0.103) | 已做 | R-12 | `unit-tagAtomic` |
+| tag 以 `fsWriteTextAtomic` 原子寫入,殘留暫存檔不使補掃逐輪回報(晚於 1.0.103);檔名符合暫存檔樣式者於讀取內容前即略過,不論內容是否完整、為何來源所寫(晚於 1.0.109) | 已做 | R-12 | `unit-tagAtomic` |
+| 三個工作資料夾為相對路徑者於呼叫當時定案,其後切換工作目錄不影響該輪(晚於 1.0.109) | 已做 | R-10 7 | `unit-absPath` |
 | 同一行程內同一組任務紀錄資料夾同時只執行一輪,後到之輪取消並說明(晚於 1.0.104) | 已做 | R-13 | `unit-overlap` |
 | 每個來源各用一個 `fdTagRemove`;tag 帶來源識別 `idSrc`,誤用同一資料夾時他來源之 tag 不刪、不改寫、不釋放,每輪發 1 筆 `foreign-tag` warn,同主鍵之刪除項於 `funRemove` 之前失敗;無識別欄位之 tag 視為自己者(晚於 1.0.107) | 已做(限制見〈已知缺口〉) | R-13 5、R-12 1 | `unit-tagSource`、`unit-tagAtomic` |
 | tag 檔之狀態讀不到(無權限、被占用等)者不視為沒有 tag:該主鍵本輪失敗或不處理並記固定訊息,既有之 tag 不變、不回報已釋放,下一輪再試;主鍵過長而使 tag 檔之名稱或路徑超過檔案系統上限者為例外,視為無 tag,`funAdd`、`funRemove` 照常呼叫(晚於 1.0.105) | 已做 | R-14 | `unit-tagState`、`unit-leftTag` |
@@ -60,7 +61,8 @@
 - tag 之內容讀取失敗(狀態可讀)時無從分辨來源,視為自己之 tag.
 - 工作資料夾之實際位置取不到者(如無權限),是否互相獨立無從判定,建構即拒絕,不能略過此檢查.
 - 完整任務紀錄讀不到之輪,若無待處理之項目,且無 tag 或唯一之待刪項目於該輪再現,沒有任何階段讀取它而記錄該錯誤,該輪不執行收斂步驟而無提示.
-- 殘留暫存檔之取捨(R-12 4):使用端之主鍵恰以 `.<數字>-<英數>-<≤4 英數>.tmp` 結尾且其 tag 損毀時,同樣不被補掃回報;其 tag 正常者不受影響.
+- 殘留暫存檔之取捨(R-12 4):使用端之主鍵恰以 `.<數字>-<英數>-<≤4 英數>.tmp` 結尾且其 tag 損毀時,同樣不被補掃回報;其 tag 正常而觸發任務紀錄內有該主鍵者照常處理.
+- 釋放 tag 時,判定(內容與實際檔名)與刪除之間該檔換成他來源之 tag 者仍會被刪除:作業系統沒有「內容相符才刪」之操作(R-04;README 已載明須各用一個 `fdTagRemove`).
 - 大小寫區分之檔案系統(Linux)上之他鍵大小寫相異 tag 之行為,於 Windows 主機只能以推論與注入替身測(`unit-tagCase` 中 4 案僅在不分大小寫之檔案系統上執行,以執行期探測決定).
 - 不可作為 tag 檔名之主鍵(含分隔字元、Windows 保留名、尾端為點或空白等)無從等待:啟用刪除防抖時其移除當輪即交觸發端,以 `warn` 說明;須等待者由使用端改用可作為檔名之主鍵.
 - `fdTagRemove` 所在之檔案系統會改寫檔名之 Unicode 正規化形式者(如 macOS 之 HFS+),實際檔名與主鍵逐字不同而被判為他鍵之 tag;README 載明須放在保留檔名原字元之檔案系統.本機無此類檔案系統,未實測.
@@ -77,6 +79,9 @@
 - `g_timer.mjs`、`test/unit-timer.test.mjs` 之 `funGetNew` 回傳 `itemsNow`,初值 `null`,靠 `setInterval` 1000ms 晚於設值才不踩 R-01;現況穩定,未改(階段切換與觸發時刻重合之時序倚賴已於 2026-12-24 移除:切換錯開半個觸發間隔).
 
 ## 驗證
+- 2027-01-01(so2061;晚於 1.0.109;wsemi 1.9.134;釋放前確認實際檔名、刪除當下已不存在者不視為釋放、暫存檔樣式者讀取前略過、相對路徑於呼叫當時定案後,為現況):全套 1131 passing／0 failing(單次;依賴升為 wsemi 1.9.135 後主控另跑一次相同);未做全套連跑 5 次與另一工作目錄.
+  - 受影響之案對改前 `src/` 19 紅,其餘為對照.機械變異(改動行不抽樣):首輪 55 項殺 42、存活 13,加選既有測試檔重跑後 11 項轉被殺、2 項等價;單點改回 6 項與 `toAbsPath` 13 項皆轉紅,逾時 0.
+  - eslint 0;`eol-check` 無混用;`readme-lint` 通過;`private-guard` CLEAN.
 - 2026-12-30(ds1868;wsemi 1.9.130,不可作為 tag 檔名之主鍵不等待、補掃只讀一次紀錄、依釋放結果發事件、無法轉為 JSON 之筆指出主鍵、`httpStatus` 加入後,為現況):全套 43 檔 1106 passing／0 failing(單次);未做全套連跑 5 次與另一工作目錄.
   - 受影響之 12 檔對改前 `src/` 68 紅,其餘為對照.機械變異 189 項(改動行不抽樣):首輪殺 178、存活 11,補案或加選既有測試檔重跑後皆轉被殺,逾時 0.單點改回 20 項皆轉紅.
   - 新舊對拍(上列改變之輸入除外)330 情境 1,980 輪無差異;工具先以四種植入之差異確認驗得出.

@@ -7,18 +7,18 @@
 **規則**
 1. `addTagCore` 以 wsemi `fsWriteTextAtomic(fp, JSON.stringify({ time: now2str(), hash, idSrc }), { createParent: false })` 寫入,結果以 `chkFsResult(r, 'failed to write tag file')` 檢查(固定訊息,系統錯誤碼設於 `code`);檔名為主鍵,內容為 `{"time":"YYYY-MM-DDTHH:mm:ss±…","hash":"","idSrc":"<64 碼十六進位>"}`(三欄依此順序,無其他空白;`idSrc` 為來源識別,見 R-13 5,1.0.107 以前所寫者無此欄位).
 2. 不另建父夾(`createParent: false`):父夾由建構期之 `prepTagFolder` 保證(R-10 5);父夾事後被移走時寫入失敗並報固定訊息,不在別處重建.
-3. 寫入以同夾暫存檔 `<目標>.<pid>-<時間戳 base36>-<隨機碼 ≤4>.tmp` 再改名取代;中途結束可在 `fdTagRemove` 留下暫存檔,補掃(第 1 層列舉,R-02 4)對其:**處理失敗者**(名稱非合法主鍵或內容非 tag 格式而於逐 tag `try` 內拋錯)若檔名符合 `reTmpTagName = /\.\d+-[0-9a-z]+-[0-9a-z]{0,4}\.tmp$/` 則靜默略過、不逐輪回報(`return`,不刪除、不改寫該檔);不符者照 R-04 記 error.
-4. **取捨**(已知,列 `state.md`):符合暫存檔樣式之**合法主鍵**(使用端之主鍵恰以 `.<數字>-<英數>-<≤4 英數>.tmp` 結尾)若其 tag 損毀,同樣不被回報;其 tag 正常者不受影響(判準只在失敗時生效,不跳過成功之項目).此取捨換得「中途結束之暫存檔不使補掃每輪報錯」.
-5. 暫存檔不在逐項處理路徑被列舉或刪除;內容已寫完整而未改名之暫存檔,補掃亦不因其「觸發任務已不在」而刪除(R-04 8;代價:主鍵恰符合此樣式者,其觸發任務已不在之 tag 不會被刪除);不新增清理暫存檔之行為(殘留由使用端或維運處理,未列入規則).
+3. 寫入以同夾暫存檔 `<目標>.<pid>-<時間戳 base36>-<隨機碼 ≤4>.tmp` 再改名取代;中途結束可在 `fdTagRemove` 留下暫存檔,補掃(第 1 層列舉,R-02 4)對其:檔名符合 `reTmpTagName = /\.\d+-[0-9a-z]+-[0-9a-z]{0,4}\.tmp$/` 且觸發任務紀錄內無同名之主鍵者,**於讀取內容之前即略過**(不讀取、不警告、不報錯、不刪除、不改寫;2027-01-01,so2061):其內容可能已寫完整,他來源所留者讀取後會每輪發 `foreign-tag` 之警告.觸發任務紀錄讀不到者同樣略過.
+4. **取捨**(已知,列 `state.md`):符合暫存檔樣式之**合法主鍵**(使用端之主鍵恰以 `.<數字>-<英數>-<≤4 英數>.tmp` 結尾)於觸發任務紀錄內者,其 tag 照常處理(到期釋放、他來源之警告);若其 tag 損毀則不被回報(逐 tag 之 `catch` 內以同一樣式略過).此取捨換得「中途結束之暫存檔不使補掃每輪報錯」.
+5. 暫存檔不在逐項處理路徑被列舉或刪除;內容已寫完整而未改名之暫存檔,補掃亦不因其「觸發任務已不在」而刪除(規則 3 先行略過;代價:主鍵恰符合此樣式者,其觸發任務已不在之 tag 不會被刪除);不新增清理暫存檔之行為(殘留由使用端或維運處理,未列入規則).
 
 **why**:修前以 `fsWriteFile` 就地覆寫 tag:寫到一半中斷留下截斷之 tag,補掃每輪回報無法解析且永不釋放(R-04),須人工介入;原子寫入使 tag 要嘛是舊內容要嘛是完整新內容.
 
 **站點全集**(盤點指令:Grep `fsWriteTextAtomic|fsWriteFile|reTmpTagName|chkFsResult\(` 於 `src/WDataScheduler.mjs`;2026-12-28 實跑)
-- `fsWriteTextAtomic` 呼叫 1 站(`addTagCore`;其餘命中為 `import` 1、JSDoc 1、註解 2);`fsWriteFile` 0 站(已不使用);`reTmpTagName` 命中 4 列＝註解 1、定義 1、補掃使用 2(釋放條件、失敗之略過);`chkFsResult(` 6 站(`prepTagFolder` 建立資料夾、列舉 tag 資料夾、取 tag 之狀態〔R-14〕、讀 tag、寫 tag、刪 tag)
+- `fsWriteTextAtomic` 呼叫 1 站(`addTagCore`;其餘命中為 `import` 1、JSDoc 1、註解 2);`fsWriteFile` 0 站(已不使用);`reTmpTagName` 命中 4 列＝註解 1、定義 1、補掃使用 2(讀取前之略過、失敗之略過);`chkFsResult(` 6 站(`prepTagFolder` 建立資料夾、列舉 tag 資料夾、取 tag 之狀態〔R-14〕、讀 tag、寫 tag、刪 tag)
 
-**判準**:`test/unit-tagAtomic.test.mjs`(9 案)全綠;植入「改回就地寫入／`createParent: true`／內容或檔名改動／不檢查寫入結果／`reTmpTagName` 拿掉或放寬至非暫存檔名／靜默略過改為刪除該檔／釋放重試數放大(`retries: 1` 改為預設)」皆須轉紅.
+**判準**:`test/unit-tagAtomic.test.mjs`(12 案)全綠;植入「改回就地寫入／`createParent: true`／內容或檔名改動／不檢查寫入結果／`reTmpTagName` 拿掉或放寬至非暫存檔名／靜默略過改為刪除該檔／釋放重試數放大(`retries: 1` 改為預設)」皆須轉紅.
 
-**測試對照**:`test/unit-tagAtomic.test.mjs`——格式逐位元組、寫入中斷(暫換 `fs.writeFileSync` 於暫存檔寫半)不留截斷之 tag、父夾不存在不被建立、殘留暫存檔不逐輪回報且不被刪除、損毀之真 tag 仍回報、合法主鍵符合暫存檔樣式之處理、取捨之釘住案、釋放遇 `EBUSY` 重試 1 次內完成(兩次 `unlink`、< 100 毫秒)、新增階段釋放遇 `EIO` 之固定訊息.
+**測試對照**:`test/unit-tagAtomic.test.mjs`——格式逐位元組、寫入中斷(暫換 `fs.writeFileSync` 於暫存檔寫半)不留截斷之 tag、父夾不存在不被建立、殘留暫存檔不逐輪回報且不被刪除、內容完整之暫存檔(他來源所寫、已到期)不讀取亦不警告、合法主鍵之位置為他來源之 tag 者照常警告、損毀之真 tag 仍回報、合法主鍵符合暫存檔樣式之處理、取捨之釘住案、釋放遇 `EBUSY` 重試 1 次內完成(兩次 `unlink`、< 100 毫秒)、新增階段釋放遇 `EIO` 之固定訊息.
 
 ## R-14 tag 檔之狀態讀不到者不得當成沒有 tag
 

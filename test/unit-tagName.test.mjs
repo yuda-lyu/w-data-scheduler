@@ -11,7 +11,7 @@ import { pending } from './tools/tagCell.mjs'
 //  N2. 不合之項不寫不刪任何tag檔(含跳出tag資料夾之路徑與NTFS資料流之寫法)
 //  N3. 不合之項與合法項同輪處理, 互不影響; 合法項照常等待
 //  N4. 未啟用刪除防抖時不檢查主鍵值; 變更(modify)不使用tag, 不檢查
-//  N5. 組得之路徑須嚴格位於fdTagRemove內(wsemi isPathInside)
+//  N5. 組得之路徑須嚴格位於fdTagRemove內(wsemi isPathInside); 資料夾於呼叫當時即轉為絕對路徑(R-10 7), 故只給磁碟代號者為該磁碟之目前資料夾, 照常等待刪除與釋放
 //  N6. 補掃遇不合之tag檔名記錄error事件(同固定詞彙)並保留, 其餘tag照常處理
 //  N7. tag與紀錄之操作一律用呼叫使用端函數前取得之主鍵值(即受檢查之值); 函數改動所收數據之主鍵者, 該項仍以原主鍵值處理, 不影響其他主鍵, 亦不寫刪tag資料夾外之檔
 //平台以注入驗: 暫換process.platform(wsemi isFileName於每次呼叫時讀取)
@@ -419,12 +419,12 @@ describe('tagName', function() {
         assert.strict.deepEqual(r.msChange.filter((v) => v.event === 'proc-retake-remove').map((v) => v.msg), ['release-tag', 'done'])
     })
 
-    it('tag資料夾為磁碟機相對路徑(組得之路徑落在資料夾外): 視同不可作為tag檔名而不等待(isPathInside), 不建立任何檔', async function() {
+    it('tag資料夾只給磁碟代號者為呼叫當時該磁碟之目前資料夾: 照常等待刪除與釋放, tag寫於該資料夾', async function() {
         if (process.platform !== 'win32') {
             this.skip()
         }
         let drive = path.resolve('.').slice(0, 2)
-        //以磁碟根下既有之資料夾名為主鍵: 檢查失效時寫檔只會因目標為資料夾而失敗, 不建立任何檔
+        //以磁碟根下既有之資料夾名為主鍵: 資料夾未轉為絕對路徑時, 寫檔只會因目標為資料夾而失敗, 不在磁碟根建立任何檔
         if (!/^[a-z]:$/i.test(drive) || !fs.existsSync(`${drive}/Windows`) || !fs.statSync(`${drive}/Windows`).isDirectory()) {
             this.skip()
         }
@@ -437,7 +437,8 @@ describe('tagName', function() {
         try {
             let opt = { fdTagRemove: drive, fdTaskCpActualSrc: dirs.fdTaskCpActualSrc, fdTaskCpSrc: dirs.fdTaskCpSrc }
             let r = await runDel(fd, ['Windows'], opt)
-            assert.strict.deepEqual([r.endArg.success.remove, r.endArg.failed, warned(r)], [['Windows'], [], ['Windows']])
+            assert.strict.deepEqual([r.endArg.success.remove, r.endArg.failed, warned(r)], [['Windows'], [], []])
+            assert.strict.deepEqual(lsTag(fd), ['Windows'])
             let r2 = await runAdd(fd, ['Windows'], opt)
             assert.strict.deepEqual([r2.endArg.success.add, r2.endArg.failed], [['Windows'], []])
             assert.strict.deepEqual(lsTag(fd), [])

@@ -305,12 +305,12 @@ describe('delPrecheck', function() {
         assert.strict.deepEqual(o2.r.msLog.error, [{ event: 'proc-coreRetake', code: 'EIO', msg: 'failed to read tag folder' }])
     })
 
-    it('組得之tag路徑不在tag資料夾內(tag資料夾為磁碟機相對路徑): 同不可作為tag檔名者, funRemove呼叫1次而該項成功', async function() {
+    it('tag資料夾只給磁碟代號者為該磁碟之目前資料夾(R-10 7): funRemove呼叫1次而該項成功, tag寫於該資料夾', async function() {
         if (process.platform !== 'win32') {
             this.skip()
         }
         let drive = path.resolve('.').slice(0, 2)
-        //以磁碟根下既有之資料夾名為主鍵, 不建立任何檔
+        //以磁碟根下既有之資料夾名為主鍵: 資料夾未轉為絕對路徑時, 不在磁碟根建立任何檔
         if (!/^[a-z]:$/i.test(drive) || !fs.existsSync(`${drive}/Windows`)) {
             this.skip()
         }
@@ -323,6 +323,7 @@ describe('delPrecheck', function() {
             let o = await del(fd, 'Windows', { fdTagRemove: drive })
             assert.strict.deepEqual([o.called, o.success.remove, o.failed], [['Windows'], ['Windows'], []])
             assert.strict.deepEqual(o.r.msLog.error.filter((v) => v.id === 'Windows'), [])
+            assert.strict.deepEqual(lsTag(fd), ['Windows'])
         }
         finally {
             process.chdir(cwdOri)

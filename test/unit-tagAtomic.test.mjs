@@ -9,7 +9,7 @@ import { keyCell as id, seed, stateOf, ageTag, round, settle, failOn, fpTagOf, b
 //規格對應(R-12, tag檔之原子寫入與暫存檔; wsemi fsWriteTextAtomic):
 //  A1. tag檔格式不變: 內容為JSON.stringify({time: now2str(), hash: ''})(鍵序time、hash, 無空白), 檔名為主鍵值
 //  A2. 以原子寫入(同資料夾暫存檔再改名)寫tag, 寫入中途失敗時不留半份tag, 亦不留暫存檔; 上層資料夾不存在時不建立(建構時已確認), 失敗拋固定訊息'failed to write tag file'
-//  A3. 補掃時, 原子寫入中途被終止之行程所殘留之暫存檔(檔名「主鍵.行程pid-時間戳base36-隨機碼.tmp」)不得每輪報錯, 亦不刪除; 合法主鍵(其名恰符合暫存檔名樣式)之tag只要可判讀即照常處理, 不誤判
+//  A3. 補掃時, 原子寫入中途被終止之行程所殘留之暫存檔(檔名「主鍵.行程pid-時間戳base36-隨機碼.tmp」, 且觸發任務紀錄內無同名之主鍵)不讀取其內容, 不警告、不報錯, 亦不刪除; 合法主鍵(其名恰符合暫存檔名樣式)之tag只要可判讀即照常處理, 不誤判
 //  A4. 釋放tag時刪除有界重試(同步阻塞合計不逾100毫秒, retries: 1), 刪除失敗拋固定訊息'failed to delete tag file', 補掃時還原觸發任務使下輪重試
 describe('tagAtomic', function() {
 
@@ -113,6 +113,51 @@ describe('tagAtomic', function() {
         //他鍵(本身之tag)照常釋放
         assert.strict.equal(stateOf(fd), '000')
         assert.strict.deepEqual(fs.readdirSync(dirsOf(fd).fdTagRemove).sort(), [tmpName(id), tmpName('other')].sort())
+    })
+
+    //readsOf, 執行fun期間該檔被讀取之次數
+    let readsOf = async (fp, fun) => {
+        let ori = fs.readFileSync
+        let n = 0
+        fs.readFileSync = function(p, ...rest) {
+            if (path.resolve(String(p)) === path.resolve(fp)) {
+                n++
+            }
+            return ori.call(this, p, ...rest)
+        }
+        try {
+            return [await fun(), n]
+        }
+        finally {
+            fs.readFileSync = ori
+        }
+    }
+
+    let txtForeign = JSON.stringify({ time: '2000-01-01T00:00:00Z', hash: '', idSrc: 'f'.repeat(64) })
+
+    for (let [name, txt] of Object.entries({ '他來源所寫者': txtForeign, '已到期者': tagOld })) {
+        it(`補掃: 殘留之暫存檔而內容為完整之tag(${name}): 不讀取其內容, 不警告、不報錯、不刪除`, async function() {
+            let fd = newCase('leftover-full')
+            seed(fd, '000')
+            let fp = `${dirsOf(fd).fdTagRemove}/${tmpName(id)}`
+            fs.writeFileSync(fp, txt, 'utf8')
+            let [r, n] = await readsOf(fp, () => round(fd, 'gone'))
+            assert.strict.equal(n, 0)
+            assert.strict.deepEqual([r.msLog.warn, r.msLog.error], [[], []])
+            assert.strict.deepEqual(r.msLog.info.filter((v) => v.event === 'proc-retake-remove'), [])
+            assert.strict.equal(fs.readFileSync(fp, 'utf8'), txt)
+        })
+    }
+
+    it('補掃: 觸發任務紀錄內有該主鍵者不視為暫存檔, 其位置為他來源之tag時照常警告而不刪除', async function() {
+        let fd = newCase('legit-name-foreign')
+        let key = 'doc.1-abc-d.tmp'
+        seed(fd, '001', key)
+        let fp = `${dirsOf(fd).fdTagRemove}/${key}`
+        fs.writeFileSync(fp, txtForeign, 'utf8')
+        let r = await round(fd, 'gone')
+        assert.strict.deepEqual(r.msLog.warn.map((v) => v.event), ['foreign-tag'])
+        assert.strict.equal(fs.readFileSync(fp, 'utf8'), txtForeign)
     })
 
     it('補掃: 主鍵之tag損毀(非暫存檔名)仍每輪報錯並保留該檔', async function() {
