@@ -35,7 +35,7 @@
    | 收斂步驟 | 記 `proc-coreRetake` 之 error(含主鍵),該主鍵本輪不處理,兩紀錄不變 |
 3. 收斂步驟之「主鍵不可作為 tag 檔名」以 `isTagKey` 先行判定,不得以接住 tag 狀態判定之拋錯代之,否則讀不到狀態者亦被當成該類而靜默略過.
 4. 真的不存在(`ENOENT`、`ENOTDIR`)之行為不變.
-5. **例外**:錯誤碼為 `ENAMETOOLONG`(tag 檔之名稱或路徑超過檔案系統上限)者為 `'none'`,先於規則 1 之轉錯判定,以錯誤碼為準而不自行計算長度(上限依平台與檔案系統而異,且計位元組或字元不一).這樣的 tag 不可能存在,重試亦不會改變;主鍵值來自使用端數據,當成讀不到會使該主鍵之 `funRemove` 永不被呼叫.其餘處置與無 tag 者同:`funRemove` 之後寫不入 tag,該項列 `failed`(`failed to update task state`),error 事件之訊息為 `failed to write tag file`,紀錄保留,其後每輪由收斂步驟再試並記 error(`state.md` 已知缺口).
+5. **例外**:錯誤碼為 `ENAMETOOLONG`(tag 檔之名稱或路徑超過檔案系統上限)者為 `'none'`,由 `fsGetEntryKind` 之選項 `tooLongAsNone: true` 判定,不自行判讀錯誤碼,亦不計算長度(上限依平台與檔案系統而異,且計位元組或字元不一).這樣的 tag 不可能存在,重試亦不會改變;主鍵值來自使用端數據,當成讀不到會使該主鍵之 `funRemove` 永不被呼叫.其餘處置與無 tag 者同:`funRemove` 之後寫不入 tag,該項列 `failed`(`failed to update task state`),error 事件之訊息為 `failed to write tag file`,紀錄保留,其後每輪由收斂步驟再試並記 error(`state.md` 已知缺口).
 
 **why**:讀不到狀態者當成沒有 tag 時(實測):待刪中之 tag 被以現在時間重寫,到期後仍不釋放;只差大小寫之他鍵 tag 被覆寫;該類他鍵 tag 存在時仍呼叫 `funRemove`;補掃先移除觸發任務而 tag 未刪,仍發出 `release-tag` 與 `done`.
 

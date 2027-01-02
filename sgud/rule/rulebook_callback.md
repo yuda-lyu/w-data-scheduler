@@ -38,14 +38,14 @@
 
 **規則**
 1. 使用端 `srLog.info`／`warn`／`error` 一律經 `callSrLog(level, args)` 呼叫;`srLogInfo`／`srLogWarn`／`srLogError` 不直接回傳使用端函數之回傳值.
-2. 同步拋錯、回傳之 Promise 或 thenable 被 reject 一律接住;不等待回傳值;偵測流程之事件序列、結果與任務狀態與紀錄函數正常時相同.
+2. 同步拋錯、回傳之 Promise 或 thenable 被 reject 一律由 wsemi `pm2resolve` 接住(外包一層 async 函數,使只有 `then` 之物件亦接得到),以結果之 `state` 判定而不看 `msg`;紀錄函數於當下呼叫,不等待回傳值;偵測流程之事件序列、結果與任務狀態與紀錄函數正常時相同.
 3. `useShowLog` 時輸出固定訊息 `srLog.<level> failed`,不回顯原錯誤;console 本身拋錯亦不得外拋(同步與 reject 兩路徑).
 4. JSDoc(`opt.srLog`)與 README〈Breaking changes〉須載明.
 
 **why**:async 紀錄函數 reject 成為未處理之 rejection,Node 預設結束行程;同步拋錯者依拋錯位置取消本輪或外溢(排程第 724 項,實測).
 
 **站點全集**(盤點指令:Grep `srLog\.(info|warn|error)\(|srLog\[level\]|callSrLog\(` 於 `src/`)
-- `callSrLog` 之 `srLog[level]` 呼叫 1 處;`callSrLog` 呼叫 3 站(info、warn、error),無其他直接呼叫
+- `callSrLog` 之 `srLog[level]` 呼叫 1 處(在 `pm2resolve` 之內);`callSrLog` 呼叫 3 站(info、warn、error),無其他直接呼叫
 
 **判準**:`test/unit-srLogFail.test.mjs` 全綠(子行程,沿用 Node 預設之 unhandled rejection 處置);植入「拿掉同步接住／拿掉 reject 接住／任一層級不經 `callSrLog`／console 無保護／忽略 `useShowLog`／回顯原文／只認原生 Promise／靜默吞掉」皆須轉紅.
 
@@ -82,9 +82,9 @@
 4. 全部選項檢測通過後才建立任何資料夾:無效即 reject 時不得留下 `fdTagRemove`／`fdTaskCpActualSrc`／`fdTaskCpSrc`.
 5. 啟用刪除防抖(`timeToleranceRemove > 0`)時 `fdTagRemove` 於建構期以 `prepTagFolder` 建立,以 `fsCreateFolder(fd, { followLink: true })` 為單一判定(既有資料夾與連到資料夾之連結視為可用,位置為檔案、懸空之連結與無法建立者不可用),不另行預判或複驗;不可用即 reject 固定訊息 `invalid fdTagRemove: can not be created or used as a folder`(取得錯誤碼時設於 `code`〔位置為檔案、懸空之連結為 `ENOTDIR`;wsemi 1.9.128 起.資料夾名稱含 Windows 不允許之字元者由 wsemi 於入口拒收,沒有 `code`,且不建立任何資料夾;wsemi 1.9.132 起〕,不帶路徑與原錯誤訊息;既有資料夾而讀不到其狀態〔`lstatSync` 失敗〕者亦於此以同一訊息拒絕並帶 `code`;狀態可讀而實際位置讀不到〔`statSync` 失敗〕者由 R-08 6 以 `invalid working folders: they must be paths whose real location can be read` 拒絕,不帶 `code`;與 `genTaskCp` 同格式,共用 `mkFolderErr`);未啟用時不使用、不檢查、不建立該資料夾.與兩個紀錄資料夾是否互相獨立另依 R-08 6.
 6. 未給選項(`undefined`、`null`)時之行為與修前相同;JSDoc 與 README〈Breaking changes〉須載明各鍵之有效值、拒絕訊息與預設(`opt.keyId` 預設 `'id'`).
-7. **三個資料夾於檢測後即轉為絕對路徑**(2027-01-01,so2061;跨套件規格〈輸入參數之檢測機制〉V25):`toAbsPath(rd.strictPath(…))`,其後只用該值;紀錄與 tag 於使用端函數執行之後才讀寫,其間切換工作目錄者不影響該輪.先檢測再轉;訊息不帶路徑,不受影響.
-   - `src/toAbsPath.mjs` 對已為完整路徑者原樣交回;其餘於 Windows 為 `path.resolve`,其他平台只接上工作目錄而不消去 `..`:其前為目錄連結者,系統由連結之目標往上,以字面消去會使給絕對路徑者改指他處;取不到工作目錄者交回原字串而不拋錯,由其後之檔案操作回報.
-   - 站點全集(收路徑之對外入口):`fdTagRemove`、`fdTaskCpActualSrc`、`fdTaskCpSrc` 3 處,皆已套;其餘選項不收路徑.盤點指令:Grep `toAbsPath\(|strictPath\(` 於 `src/WDataScheduler.mjs`,2027-01-01 實跑命中 3 列,二者於各列皆成對.
+7. **三個資料夾於檢測後即轉為絕對路徑**(2027-01-01,so2061;跨套件規格〈輸入參數之檢測機制〉V25):wsemi `fsGetAbsPath(rd.strictPath(…))`,其後只用該值;不自寫轉換.紀錄與 tag 於使用端函數執行之後才讀寫,其間切換工作目錄者不影響該輪.先檢測再轉;訊息不帶路徑,不受影響.
+   - `fsGetAbsPath` 對已為完整路徑者原樣交回;其餘於 Windows 為 `path.resolve` 並保留結尾之分隔字元,其他平台只接上工作目錄而不消去 `..`:其前為目錄連結者,系統由連結之目標往上,以字面消去會使給絕對路徑者改指他處;取不到工作目錄者交回原字串而不拋錯,由其後之檔案操作回報.
+   - 站點全集(收路徑之對外入口):`fdTagRemove`、`fdTaskCpActualSrc`、`fdTaskCpSrc` 3 處,皆已套;其餘選項不收路徑.盤點指令:Grep `fsGetAbsPath\(|strictPath\(` 於 `src/WDataScheduler.mjs`,2027-01-02 實跑命中 3 列,二者於各列皆成對.
    - 測試:`test/unit-absPath.test.mjs`.
 
 **why**:修前以 `isp0int`／`isestr`／`isfun` 逐鍵判定而一律靜默改取預設:`timeToleranceRemove: '1h'` 使刪除防抖靜默關閉(刪除即時生效、使用端以為有延後確認),`keyId` 打錯字改用 `'id'` 使比對之主鍵口徑錯誤,資料夾給壞值改寫到預設位置,把整個模組物件而非其函數傳給回呼使該回呼靜默不被呼叫、各項照列成功.

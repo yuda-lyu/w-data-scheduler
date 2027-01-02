@@ -3,7 +3,6 @@ import path from 'path'
 import { spawnSync } from 'child_process'
 import w from 'wsemi'
 import assert from 'assert/strict'
-import toAbsPath from '../src/toAbsPath.mjs'
 
 
 //規格對應(R-10 7, 三個工作資料夾於呼叫當時定案):
@@ -125,52 +124,35 @@ describe('absPath', function() {
         assert.deepEqual([keysOf(a, '_taskCpActualSrc'), fs.readdirSync(b)], [['k1'], []])
     })
 
-    describe('toAbsPath', function() {
-
-        it('Windows: 已為完整路徑者原樣, 其餘同path.resolve(消去.與..並補上磁碟代號)', function() {
-            let p = path.win32
-            for (let f of ['k/s', './a/../b', '/a/b', '\\a', 'C:a', 'C:']) {
-                assert.equal(toAbsPath(f, p), p.resolve(f), f)
-                assert.equal(p.isAbsolute(toAbsPath(f, p)), true, f)
-            }
-            for (let f of ['C:\\a/b', 'c:/a/x/../b', 'C:\\', '\\\\srv\\share/a', '//srv/share/a', '\\\\?\\C:\\a']) {
-                assert.equal(toAbsPath(f, p), f)
-            }
-        })
-
-        it('其他平台: 相對路徑接於工作目錄之後, 絕對路徑原樣, 皆不消去..', function() {
-            let p = path.posix
-            let cwd = p.resolve()
-            for (let [f, want] of [
-                ['k/s', `${cwd}/k/s`],
-                ['link/../s', `${cwd}/link/../s`],
-                ['/a/link/../s', '/a/link/../s'],
-                ['/a/b', '/a/b'],
-            ]) {
-                assert.equal(toAbsPath(f, p), want)
-            }
-        })
-
-        it('取不到工作目錄者交回原字串而不拋錯; 絕對路徑不受影響', function() {
-            for (let base of [path.win32, path.posix]) {
-                let p = {
-                    ...base,
-                    resolve: () => {
-                        throw new Error('no cwd')
-                    },
-                }
-                for (let f of ['k', './a/../b', 'C:/a/../b', '//srv/share/a']) {
-                    assert.equal(toAbsPath(f, p), f)
+    //P3
+    it('呼叫當下讀不到工作目錄者: 給相對路徑之鍵於建立資料夾時以固定訊息拒絕, 不拋出其他錯誤', function() {
+        let [a, b] = mkDirs()
+        let code = `
+            import fs from 'fs'
+            let { default: WDataScheduler } = await import(process.argv[1])
+            let base = JSON.parse(process.argv[2])
+            if (process.platform === 'win32') { //Windows不能刪除使用中之工作目錄, 以替身模擬
+                process.cwd = () => {
+                    throw Object.assign(new Error('ENOENT: process.cwd failed'), { code: 'ENOENT' })
                 }
             }
-        })
-
-        it('未指定平台者為本機之平台', function() {
-            for (let f of ['k', './k', path.resolve('k')]) {
-                assert.equal(path.isAbsolute(toAbsPath(f)), true, f)
-                assert.equal(path.normalize(toAbsPath(f)), path.resolve('k'), f)
+            else {
+                let fdw = process.cwd()
+                process.chdir(fdw) //清除Node所保留之工作目錄, 否則刪除後process.cwd()仍回傳原值
+                fs.rmdirSync(fdw)
             }
-        })
+            let rs = []
+            for (let key of Object.keys(base)) {
+                let f = async () => []
+                rs.push(await WDataScheduler({ ...base, [key]: 'x/' + key, timeToleranceRemove: 1, useShowLog: false, funGetNew: f, funGetCurrent: f })
+                    .then(() => 'resolved', (err) => [err.message, err.code]))
+            }
+            console.log(JSON.stringify(rs))`
+        let keys = ['fdTagRemove', 'fdTaskCpActualSrc', 'fdTaskCpSrc']
+        let base = Object.fromEntries(keys.map((k) => [k, path.join(b, k)]))
+        let q = spawnSync(process.execPath, ['--input-type=module', '-e', code, src, JSON.stringify(base)], { cwd: a, encoding: 'utf8', timeout: 60000, windowsHide: true })
+        assert.deepEqual([q.status, q.stderr], [0, ''])
+        assert.deepEqual(JSON.parse(q.stdout), keys.map((k) => [`invalid ${k}: can not be created or used as a folder`, 'ENOENT']))
     })
 
 })
